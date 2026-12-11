@@ -1,0 +1,194 @@
+name: ios-build
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "ios/**"
+      - ".github/workflows/ios-build.yml"
+  workflow_dispatch:
+    inputs:
+      tests:
+        description: "Run the simulator tests"
+        type: boolean
+        default: true
+
+concurrency:
+  group: ios-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    # The unsigned IPA. An Intel runner: Xcode builds the same arm64 iPhone app there, and the arm64
+    # macOS queue has cancelled jobs after 15 minutes of waiting before.
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Xcode version
+        run: |
+          xcodebuild -version
+          echo "--- simulators on this runner ---"
+          xcrun simctl list devices available | head -30 || true
+
+      - name: Install XcodeGen (prebuilt release, faster than brew)
+        run: |
+          set -e
+          curl -sSL -o /tmp/xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip
+          unzip -q -o /tmp/xcodegen.zip -d /tmp/xcodegen
+          sudo cp /tmp/xcodegen/xcodegen/bin/xcodegen /usr/local/bin/xcodegen
+          sudo mkdir -p /usr/local/share
+          sudo cp -R /tmp/xcodegen/xcodegen/share/* /usr/local/share/ 2>/dev/null || true
+          xcodegen --version
+
+      - name: Generate project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Restore DerivedData cache
+        uses: actions/cache@v4
+        with:
+          path: ios/build
+          key: deriveddata-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ios/project.yml') }}-${{ github.sha }}
+          restore-keys: |
+            deriveddata-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ios/project.yml') }}-
+            deriveddata-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Build (unsigned)
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project Sajilo.xcodeproj \
+            -scheme Sajilo \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log | grep -E "error:|BUILD|Linking" || true
+          grep -q "BUILD SUCCEEDED" build.log
+
+      - name: Compiler errors (only on failure)
+        if: failure()
+        working-directory: ios
+        run: |
+          echo "===== COMPILER ERRORS (file:line:col: message) ====="
+          grep -E "^/.*\.swift:[0-9]+:[0-9]+: error: " build.log | sed 's#^.*/ios/##' | sort -u | head -300 || true
+          echo "===== OTHER ERROR LINES ====="
+          grep -E "error:" build.log | grep -v -E "^/.*\.swift:[0-9]+:[0-9]+: error: " | sort -u | head -60 || true
+          echo "===== END ====="
+
+      - name: Package IPA
+        working-directory: ios
+        run: |
+          cd build/Build/Products/Release-iphoneos
+          rm -rf Payload && mkdir Payload
+          cp -R Sajilo.app Payload/
+          zip -qr SajiloVideo.ipa Payload
+          ls -la SajiloVideo.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: SajiloVideo-ipa
+          path: ios/build/Build/Products/Release-iphoneos/SajiloVideo.ipa
+          if-no-files-found: error
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: ios/build.log
+
+  test:
+    # The smoke test: unit tests of the render engine (a real export) and a UI test that taps
+    # through the app on the iOS simulator and photographs every screen.
+    # Skipped for a push whose commit message contains "[build only]".
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.tests) || (github.event_name == 'push' && !contains(github.event.head_commit.message, '[build only]')) }}
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: |
+          set -e
+          curl -sSL -o /tmp/xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip
+          unzip -q -o /tmp/xcodegen.zip -d /tmp/xcodegen
+          sudo cp /tmp/xcodegen/xcodegen/bin/xcodegen /usr/local/bin/xcodegen
+          sudo mkdir -p /usr/local/share
+          sudo cp -R /tmp/xcodegen/xcodegen/share/* /usr/local/share/ 2>/dev/null || true
+
+      - name: Generate project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Pick a simulator
+        run: |
+          xcodebuild -version
+          UDID=$(xcrun simctl list devices available -j | python3 -c "
+          import json, sys
+          d = json.load(sys.stdin)['devices']
+          for runtime in sorted((k for k in d if '.iOS-' in k), reverse=True):
+              phones = [x for x in d[runtime] if x['name'].startswith('iPhone') and 'Pro' in x['name'] and 'Max' not in x['name']] or \
+                       [x for x in d[runtime] if x['name'].startswith('iPhone')]
+              if phones:
+                  print(phones[0]['udid'])
+                  print(runtime, phones[0]['name'], file=sys.stderr)
+                  break
+          ")
+          test -n "$UDID"
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/shots"
+          # Boot now and wait until it is fully up: right after a cold boot the first tap can be lost.
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl privacy "$UDID" grant photos-add com.shreehub.sajilo || true
+
+      - name: Tests on the simulator
+        working-directory: ios
+        run: |
+          set -o pipefail
+          TEST_RUNNER_SHOTS_DIR="$RUNNER_TEMP/shots" xcodebuild \
+            -project Sajilo.xcodeproj \
+            -scheme Sajilo \
+            -destination "id=$UDID" \
+            -derivedDataPath build-sim \
+            -resultBundlePath "$RUNNER_TEMP/test.xcresult" \
+            CODE_SIGN_IDENTITY=- \
+            test 2>&1 | tee test.log | grep -E "error:|Test Case|Executed|TEST SUCCEEDED|TEST FAILED|SAJILO-TEST|\*\* " || true
+          grep -q "TEST SUCCEEDED" test.log
+
+      - name: Errors (only on failure)
+        if: failure()
+        working-directory: ios
+        run: |
+          echo "===== COMPILER ERRORS (file:line:col: message) ====="
+          grep -E "^/.*\.swift:[0-9]+:[0-9]+: error: " test.log | sed 's#^.*/ios/##' | sort -u | head -300 || true
+          echo "===== FAILED TESTS ====="
+          grep -E "error: -\[|: error: |failed \(|XCTAssert|Fatal error|Terminating app|crashed" test.log | sed 's#^.*/ios/##' | sort -u | head -120 || true
+          echo "===== END ====="
+
+      - name: Screenshots from the test result (only when the direct copies are missing)
+        if: always()
+        run: |
+          if ! ls "$RUNNER_TEMP"/shots/*.png >/dev/null 2>&1; then
+            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/test.xcresult" --output-path "$RUNNER_TEMP/shots/xcresult" || true
+          fi
+          ls -la "$RUNNER_TEMP/shots" || true
+
+      - name: Upload screenshots and exported videos
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-shots
+          path: ${{ runner.temp }}/shots
+
+      - name: Upload test log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-log
+          path: ios/test.log
