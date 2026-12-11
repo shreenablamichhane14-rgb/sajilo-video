@@ -105,6 +105,17 @@ final class ProjectStore: ObservableObject {
                   let project = try? JSONDecoder().decode(Project.self, from: data) else { continue }
             found.append(project)
         }
+        if SampleSeeder.isUITest {
+            // The automated test must never see, change or delete a real video: while it runs, the app
+            // knows only the test's own project. Real projects stay on disk, untouched.
+            found = found.filter { $0.isSample }
+        } else {
+            // Normal use: a project left behind by the automated test is removed.
+            for leftover in found where leftover.isSample {
+                try? FileManager.default.removeItem(at: folder(for: leftover.id))
+            }
+            found = found.filter { !$0.isSample }
+        }
         projects = found.sorted { $0.modifiedAt > $1.modifiedAt }
     }
 

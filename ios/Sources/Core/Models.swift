@@ -442,6 +442,8 @@ struct Project: Codable, Identifiable, Equatable {
     var templateID: String?
     /// False until the "What is this video for?" question was answered or skipped for this project.
     var startOfferDone: Bool
+    /// True only for the project the automated test makes for itself. Such a project is never shown in normal use.
+    var isSample: Bool
 
     init(id: UUID = UUID(), name: String) {
         self.id = id
@@ -458,6 +460,7 @@ struct Project: Codable, Identifiable, Equatable {
         self.transition = .none
         self.templateID = nil
         self.startOfferDone = false
+        self.isSample = false
     }
 
     init(from decoder: Decoder) throws {
@@ -476,6 +479,7 @@ struct Project: Codable, Identifiable, Equatable {
         transition = c.value(.transition, TransitionStyle.none)
         templateID = try? c.decodeIfPresent(String.self, forKey: .templateID)
         startOfferDone = c.value(.startOfferDone, true)
+        isSample = c.value(.isSample, false)
     }
 
     /// width / height of the finished picture.

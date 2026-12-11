@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 @main
 struct SajiloApp: App {
@@ -58,10 +59,14 @@ enum SampleSeeder {
     @MainActor
     static func seedIfAsked() async {
         guard isUITest else { return }
+        keepAwake()
         let store = ProjectStore.shared
+        // In test mode the store holds only the test's own projects (see ProjectStore.loadAll), so this
+        // can never remove a real video.
         store.deleteAll()
         var project = store.createProject()
         project.name = "Sample"
+        project.isSample = true
         let folder = store.mediaFolder(for: project.id)
         var clips: [Clip] = []
         let samples: [(String, String)] = [("sample_landscape", "mp4"), ("sample_portrait", "mov"), ("sample_photo", "jpg")]
@@ -81,5 +86,19 @@ enum SampleSeeder {
         }
         project.clips = clips
         store.save(project)
+    }
+
+    private static var awakeTimer: Timer?
+
+    /// A real phone must not lock between the steps of a test or between two test runs.
+    @MainActor
+    private static func keepAwake() {
+        UIApplication.shared.isIdleTimerDisabled = true
+        awakeTimer?.invalidate()
+        awakeTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in
+            Task { @MainActor in
+                UIApplication.shared.isIdleTimerDisabled = true
+            }
+        }
     }
 }

@@ -1,27 +1,49 @@
 import XCTest
 
-/// The smoke test of the whole app on the iOS simulator.
+/// The smoke test of the whole app: on the iOS simulator in CI, and on a real iPhone over USB.
 ///
-/// Launched with `-uiTestSample YES` the app starts with one project, "Sample" (two small videos and a
-/// photo from the bundle). The test opens it, plays it, opens every tool and uses it once, saves the
-/// finished video and goes home, photographing every screen. Screenshots go into the test result and,
-/// when SHOTS_DIR is set (xcodebuild passes TEST_RUNNER_SHOTS_DIR on as SHOTS_DIR), as PNG files there.
+/// Launched with `-uiTestSample YES` the app shows exactly one project, "Sample" (two small videos and a
+/// photo from the bundle), and never shows, changes or deletes a real project. The test opens it, plays it,
+/// opens every tool and uses it once, saves the finished video and goes home, photographing every screen.
+/// Screenshots go into the test result and as PNG files into SHOTS_DIR (xcodebuild passes
+/// TEST_RUNNER_SHOTS_DIR on as SHOTS_DIR) or, when that is not set (a real phone), into the test runner's own
+/// Documents/shots folder, from where they are pulled over USB.
 ///
 /// Controls are found only by accessibility identifier, never by their words, so the wording and the
-/// language can change freely.
+/// language can change freely. Visibility is judged from frames, never with `isHittable`: asking XCTest for
+/// the hittability of a control that is scrolled out of a row ends the whole test with an error.
 final class SmokeUITests: XCTestCase {
     private var app: XCUIApplication!
     private var shotIndex = 0
 
     override func setUpWithError() throws {
-        // Keep going after a miss: one CI run should show everything that is wrong, not only the first thing.
+        // Keep going after a miss: one run should show everything that is wrong, not only the first thing.
         continueAfterFailure = true
-        app = XCUIApplication()
-        app.launchArguments += ["-uiTestSample", "YES", "-language", "en"]
+        let env = ProcessInfo.processInfo.environment
+        if let target = env["TARGET_BUNDLE_ID"], !target.isEmpty {
+            // On a real phone the app's bundle id carries the signing team's suffix.
+            app = XCUIApplication(bundleIdentifier: target)
+        } else {
+            app = XCUIApplication()
+        }
+        let language = env["UI_LANGUAGE"] ?? "en"
+        app.launchArguments += ["-uiTestSample", "YES", "-language", language.isEmpty ? "en" : language]
+        if let folder = shotsFolder {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
         app.launch()
     }
 
     // MARK: - Helpers
+
+    private var shotsFolder: URL? {
+        if let dir = ProcessInfo.processInfo.environment["SHOTS_DIR"], !dir.isEmpty {
+            return URL(fileURLWithPath: dir, isDirectory: true)
+        }
+        return FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("shots", isDirectory: true)
+    }
 
     private func shot(_ name: String) {
         shotIndex += 1
@@ -31,15 +53,34 @@ final class SmokeUITests: XCTestCase {
         attachment.name = label
         attachment.lifetime = .keepAlways
         add(attachment)
-        if let dir = ProcessInfo.processInfo.environment["SHOTS_DIR"], !dir.isEmpty {
-            let url = URL(fileURLWithPath: dir, isDirectory: true)
-            try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-            try? screenshot.pngRepresentation.write(to: url.appendingPathComponent(label + ".png"))
+        if let folder = shotsFolder {
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try? screenshot.pngRepresentation.write(to: folder.appendingPathComponent(label + ".png"))
         }
+        print("SAJILO-UI: shot \(label)")
     }
 
     private func el(_ id: String) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+
+    /// True when the middle of the control lies on the screen. For a control of the tool row or the film
+    /// strip it must also lie left of the button that is fixed at the row's right end.
+    private func isOnScreen(_ element: XCUIElement, rowPrefix: String? = nil) -> Bool {
+        guard element.exists else { return false }
+        let frame = element.frame
+        guard frame.width > 1, frame.height > 1 else { return false }
+        let screen = app.frame
+        var right = screen.maxX - 4
+        if rowPrefix == "tool." {
+            let more = el("tool.more")
+            if more.exists, more.frame.width > 1 { right = more.frame.minX - 4 }
+        } else if rowPrefix == "clip." {
+            let add = el("editor.add")
+            if add.exists, add.frame.width > 1 { right = add.frame.minX - 4 }
+        }
+        return frame.midX > screen.minX + 4 && frame.midX < right
+            && frame.midY > screen.minY + 4 && frame.midY < screen.maxY - 4
     }
 
     /// Waits for a control that the app cannot work without. A miss is a failure and a screenshot.
@@ -51,49 +92,52 @@ final class SmokeUITests: XCTestCase {
         return false
     }
 
-    /// Taps a control. A miss is a failure and a screenshot, and the test goes on.
+    /// Taps a control in its middle. A miss is a failure and a screenshot, and the test goes on.
     @discardableResult
-    private func tap(_ id: String, timeout: TimeInterval = 10, file: StaticString = #filePath, line: UInt = #line) -> Bool {
+    private func tap(_ id: String, timeout: TimeInterval = 10, rowPrefix: String? = nil,
+                     file: StaticString = #filePath, line: UInt = #line) -> Bool {
         let element = el(id)
         guard element.waitForExistence(timeout: timeout) else {
             shot("MISSING-" + id)
             XCTFail("cannot tap, not on screen: \(id)", file: file, line: line)
             return false
         }
-        if element.isHittable {
-            element.tap()
-        } else {
-            // Inside a scrolling panel: aim at its middle, which scrolls it into view when possible.
-            element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        guard isOnScreen(element, rowPrefix: rowPrefix) else {
+            shot("HIDDEN-" + id)
+            XCTFail("cannot tap, scrolled out of sight: \(id) at \(element.frame)", file: file, line: line)
+            return false
         }
+        element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         return true
     }
 
-    /// Scrolls a horizontal row until the control can be tapped.
+    /// Scrolls a horizontal row (the tool row "tool." or the film strip "clip.") until the control shows.
     private func reveal(_ id: String, rowPrefix: String) {
         let target = el(id)
         var tries = 0
-        while tries < 12 && !(target.exists && target.isHittable) {
+        while tries < 18 && !isOnScreen(target, rowPrefix: rowPrefix) {
             let row = app.descendants(matching: .any)
                 .matching(NSPredicate(format: "identifier BEGINSWITH %@", rowPrefix))
-                .allElementsBoundByIndex
-            guard let anchor = row.first(where: { $0.isHittable }) else { break }
-            let goRight = target.exists && target.frame.midX < app.frame.minX + 10
-            let start = anchor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            let end = start.withOffset(CGVector(dx: goRight ? 180 : -180, dy: 0))
+            var anchor: XCUIElement?
+            let count = min(row.count, 30)
+            var index = 0
+            while index < count {
+                let candidate = row.element(boundBy: index)
+                if candidate.identifier != "tool.more", isOnScreen(candidate, rowPrefix: rowPrefix) {
+                    anchor = candidate
+                    break
+                }
+                index += 1
+            }
+            guard let hold = anchor else { break }
+            // The control is to the left of what shows: pull the row to the right. Otherwise push it left.
+            let pullRight = target.exists && target.frame.midX < app.frame.minX + 4
+            let start = hold.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            let end = start.withOffset(CGVector(dx: pullRight ? 170 : -170, dy: 0))
             // Slow and held at the end: a row that is still gliding swallows the next tap.
             start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
             Thread.sleep(forTimeInterval: 0.6)
             tries += 1
-        }
-        // The tool row also has a "More" button that moves it along three tools at a time.
-        if rowPrefix == "tool." {
-            var presses = 0
-            while presses < 8 && !(target.exists && target.isHittable) && el("tool.more").exists {
-                el("tool.more").tap()
-                Thread.sleep(forTimeInterval: 0.9)
-                presses += 1
-            }
         }
     }
 
@@ -106,15 +150,16 @@ final class SmokeUITests: XCTestCase {
         return !el(id).exists
     }
 
-    /// Scrolls the open panel up until the control can be tapped.
+    /// Scrolls the open panel up until the control shows.
     private func revealInPanel(_ id: String) {
         let target = el(id)
         var tries = 0
-        while tries < 6 && target.exists && !target.isHittable {
+        while tries < 10 && target.exists && !isOnScreen(target) {
             let done = el("panel.done")
             guard done.exists else { break }
+            let above = target.frame.midY < done.frame.maxY
             let start = done.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 3.0))
-            let end = start.withOffset(CGVector(dx: 0, dy: -140))
+            let end = start.withOffset(CGVector(dx: 0, dy: above ? 140 : -140))
             start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
             Thread.sleep(forTimeInterval: 0.5)
             tries += 1
@@ -127,9 +172,14 @@ final class SmokeUITests: XCTestCase {
     }
 
     private func openTool(_ tool: String, file: StaticString = #filePath, line: UInt = #line) -> Bool {
+        guard el("tool.more").waitForExistence(timeout: 10) else {
+            shot("MISSING-toolrow-before-" + tool)
+            XCTFail("the tool row is not there before \(tool)", file: file, line: line)
+            return false
+        }
         reveal("tool." + tool, rowPrefix: "tool.")
         Thread.sleep(forTimeInterval: 0.4)
-        guard tap("tool." + tool, file: file, line: line) else { return false }
+        guard tap("tool." + tool, rowPrefix: "tool.", file: file, line: line) else { return false }
         guard el("panel.done").waitForExistence(timeout: 10) else {
             shot("MISSING-panel-" + tool)
             XCTFail("the \(tool) panel did not open", file: file, line: line)
@@ -143,10 +193,11 @@ final class SmokeUITests: XCTestCase {
 
     private func closeTool(file: StaticString = #filePath, line: UInt = #line) {
         dismissKeyboardIfShown()
-        if el("panel.done").exists {
-            el("panel.done").tap()
+        let done = el("panel.done")
+        if done.exists {
+            done.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         }
-        if !el("tool.magic").waitForExistence(timeout: 8) && !el("tool.trim").waitForExistence(timeout: 2) {
+        if !el("tool.more").waitForExistence(timeout: 10) {
             shot("MISSING-toolrow")
             XCTFail("the tool row did not come back", file: file, line: line)
         }
@@ -154,8 +205,9 @@ final class SmokeUITests: XCTestCase {
 
     private func dismissKeyboardIfShown() {
         guard app.keyboards.firstMatch.exists else { return }
-        if el("text.keyboard.close").exists {
-            el("text.keyboard.close").tap()
+        let close = el("text.keyboard.close")
+        if close.exists, isOnScreen(close) {
+            close.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         } else {
             app.typeText("\n")
         }
@@ -167,8 +219,8 @@ final class SmokeUITests: XCTestCase {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         for title in ["Allow", "OK", "Allow Full Access", "Allow Access to All Photos", "Continue"] {
             let button = springboard.buttons[title]
-            if button.exists && button.isHittable {
-                button.tap()
+            if button.exists {
+                button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
                 return
             }
         }
@@ -239,10 +291,11 @@ final class SmokeUITests: XCTestCase {
             tapInPanel("template.birthday")
             settle(2.5)
             shot("style-birthday")
-            if el("editor.play").exists && el("editor.play").isHittable { tap("editor.play") }
+            if isOnScreen(el("editor.play")) { tap("editor.play") }
             closeTool()
         }
-        tap("clip.0")
+        reveal("clip.0", rowPrefix: "clip.")
+        tap("clip.0", rowPrefix: "clip.")
         settle(0.8)
         if openTool("trim") {
             tapInPanel("trim.end.minus")
@@ -385,7 +438,8 @@ final class SmokeUITests: XCTestCase {
 
         // Delete asks first: look at the question, then keep the clip
         reveal("tool.delete", rowPrefix: "tool.")
-        if tap("tool.delete") {
+        settle(0.4)
+        if tap("tool.delete", rowPrefix: "tool.") {
             if need("tool.delete.no", timeout: 8) {
                 need("tool.delete.yes", timeout: 3)
                 settle(0.5)
@@ -397,7 +451,8 @@ final class SmokeUITests: XCTestCase {
 
         // The film strip, undo and redo
         reveal("clip.1", rowPrefix: "clip.")
-        tap("clip.1")
+        settle(0.4)
+        tap("clip.1", rowPrefix: "clip.")
         settle(1.0)
         shot("clip-chosen")
         tap("editor.undo")

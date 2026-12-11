@@ -197,3 +197,65 @@ jobs:
         with:
           name: test-log
           path: ios/test.log
+
+  runner:
+    # The tap-through test as an app of its own (unsigned), for running on a real iPhone over USB:
+    # it is sideloaded next to the app and started with pymobiledevice3 (tools/phone_test.py).
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: |
+          set -e
+          curl -sSL -o /tmp/xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip
+          unzip -q -o /tmp/xcodegen.zip -d /tmp/xcodegen
+          sudo cp /tmp/xcodegen/xcodegen/bin/xcodegen /usr/local/bin/xcodegen
+          sudo mkdir -p /usr/local/share
+          sudo cp -R /tmp/xcodegen/xcodegen/share/* /usr/local/share/ 2>/dev/null || true
+
+      - name: Generate project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Build the test runner for a real iPhone (unsigned)
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project Sajilo.xcodeproj \
+            -scheme Sajilo \
+            -configuration Debug \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build-runner \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build-for-testing 2>&1 | tee runner.log | grep -E "error:|BUILD|Linking" || true
+          grep -q "TEST BUILD SUCCEEDED" runner.log
+
+      - name: Errors (only on failure)
+        if: failure()
+        working-directory: ios
+        run: |
+          grep -E "^/.*\.swift:[0-9]+:[0-9]+: error: " runner.log | sed 's#^.*/ios/##' | sort -u | head -200 || true
+          grep -E "error:" runner.log | grep -v -E "^/.*\.swift:[0-9]+:[0-9]+: error: " | sort -u | head -60 || true
+
+      - name: Package the runner
+        working-directory: ios
+        run: |
+          cd build-runner/Build/Products/Debug-iphoneos
+          ls
+          rm -rf Payload && mkdir Payload
+          cp -R SajiloUITests-Runner.app Payload/
+          ls Payload/SajiloUITests-Runner.app Payload/SajiloUITests-Runner.app/PlugIns Payload/SajiloUITests-Runner.app/Frameworks || true
+          zip -qr SajiloUITests-Runner.ipa Payload
+          ls -la SajiloUITests-Runner.ipa
+
+      - name: Upload the runner
+        uses: actions/upload-artifact@v4
+        with:
+          name: SajiloUITests-Runner-ipa
+          path: ios/build-runner/Build/Products/Debug-iphoneos/SajiloUITests-Runner.ipa
+          if-no-files-found: error
+
