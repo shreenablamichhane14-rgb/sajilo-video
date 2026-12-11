@@ -91,8 +91,9 @@ enum AutoDirector {
             project.transition = TransitionStyle.dissolve
         }
         if project.music == nil, let wanted = VideoTemplate.plainTuneID, let tune = BuiltInMusic.tune(id: wanted) {
-            project.music = MusicTrack(builtInID: tune.id, title: T(tune.titleEN, tune.titleNE),
-                                       volume: VideoTemplate.plainMusicVolume)
+            // Quiet when people talk in the video, the usual loudness on photos.
+            let level = VideoTemplate.musicLevel(VideoTemplate.plainMusicVolume, for: project)
+            project.music = MusicTrack(builtInID: tune.id, title: T(tune.titleEN, tune.titleNE), volume: level)
         }
     }
 

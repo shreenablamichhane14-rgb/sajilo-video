@@ -292,6 +292,8 @@ final class SmokeUITests: XCTestCase {
         }
         if openTool("effects") {
             tapInPanel("sfx.applause")
+            // choosing a sound glides the list down to "Put it here": let it come to rest
+            settle(0.9)
             tapInPanel("sfx.add")
             settle(0.8)
             tapInPanel("sfx.auto")
@@ -352,6 +354,13 @@ final class SmokeUITests: XCTestCase {
         if openTool("greenScreen") {
             tapInPanel("green.on")
             settle(2.5)
+            shot("green-asked")
+            // The sample has no plain green or blue background: the app changes nothing, says so, and
+            // offers "Take green away anyway".
+            if el("green.force").waitForExistence(timeout: 8) {
+                tapInPanel("green.force")
+                settle(1.5)
+            }
             shot("green-on")
             if el("green.off").waitForExistence(timeout: 6) {
                 tapInPanel("green.off")
@@ -415,14 +424,18 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(finished, "the finished video was not saved")
         if finished {
             need("export.share", timeout: 5)
+            // "Finished" means done with this video: it goes straight to Home, not back to the editor.
             tap("export.done")
-        } else if el("export.close").exists {
-            tap("export.close")
+        } else {
+            // Not saved: "Back" leads to the editor, and Home is one more press from there.
+            if el("export.close").exists {
+                tap("export.close")
+            }
+            tap("editor.back")
         }
 
         // Back home
-        if tap("editor.back") {
-            need("home.pick", timeout: 20)
+        if need("home.pick", timeout: 30) {
             need("home.project.0", timeout: 20)
             settle(2.0)
             shot("home-again")

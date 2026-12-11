@@ -44,7 +44,7 @@ struct StickerPanel: View {
                     if let sticker = selected {
                         editor(for: sticker)
                     }
-                    if stickers.count > 1 {
+                    if !stickers.isEmpty {
                         placedRow
                     }
                     ProjectPanelLabel(selected == nil
@@ -58,9 +58,6 @@ struct StickerPanel: View {
                 }
                 .padding(.bottom, 16)
             }
-        }
-        .onAppear {
-            chooseOnAppear()
         }
         .onChange(of: vm.selectedOverlayID) { _ in
             askDelete = false
@@ -171,15 +168,8 @@ struct StickerPanel: View {
 
     // MARK: Actions
 
-    private func chooseOnAppear() {
-        guard selected == nil else { return }
-        let all = stickers
-        let now = vm.currentTime
-        let total = vm.duration
-        if let showing = all.last(where: { $0.isVisible(at: now, total: total) }) {
-            vm.selectedOverlayID = showing.id
-        }
-    }
+    // Nothing is chosen when the panel opens: she sees the stickers that are on the video and the grid.
+    // The part with size, when and Delete shows only after she taps one of them or adds a new one.
 
     private func addSticker(_ emoji: String) {
         let overlay = TextOverlay(kind: .sticker, text: emoji, style: .plain,

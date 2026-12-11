@@ -96,7 +96,9 @@ struct MagicPanel: View {
                 project.transition = .dissolve
             }
             if project.music == nil, let tune = firstTune {
-                project.music = MusicTrack(builtInID: tune.id, title: tuneTitle, volume: 0.35)
+                // Quiet under people talking, fuller under photos.
+                let level = VideoTemplate.musicLevel(0.35, for: project)
+                project.music = MusicTrack(builtInID: tune.id, title: tuneTitle, volume: level)
             }
         }
         if vm.project != before {

@@ -65,6 +65,8 @@ struct MusicPanel: View {
     @State private var noteIsProblem = false
     @State private var scrollTick = 0
     @State private var showMore = false
+    /// The music that was on the video when "More music" was opened, to tell afterwards whether she chose a song.
+    @State private var musicBeforeMore: MusicTrack?
 
     init(vm: EditorViewModel) {
         _vm = ObservedObject(wrappedValue: vm)
@@ -133,6 +135,12 @@ struct MusicPanel: View {
         .fullScreenCover(isPresented: $showMore) {
             MoreMusicSheet(vm: vm, onClose: {
                 showMore = false
+                if vm.project.music != musicBeforeMore {
+                    // She chose a song there. Say so, and go to the top where its name and loudness are.
+                    musicBeforeMore = vm.project.music
+                    showNote(T("This song is now on your video. Press Play to hear it.",
+                               "यो गीत अब तपाईंको भिडियोमा छ। सुन्न \"चलाउनुहोस्\" थिच्नुहोस्।"), isProblem: false)
+                }
             })
         }
         .onDisappear {
@@ -151,6 +159,7 @@ struct MusicPanel: View {
             BigButton(T("More music", "थप गीतहरू"), icon: "square.and.arrow.down", kind: .primary, id: "music.more") {
                 preview.stop()
                 vm.pause()
+                musicBeforeMore = vm.project.music
                 showMore = true
             }
         }
@@ -269,7 +278,7 @@ struct MusicPanel: View {
         if !hadMusic {
             // The card with the name and the loudness appears at the top: show it.
             showNote(T("This tune is now on your video. Press play to hear it.",
-                       "यो धुन अब तपाईंको भिडियोमा छ। सुन्न प्ले थिच्नुहोस्।"), isProblem: false)
+                       "यो धुन अब तपाईंको भिडियोमा छ। सुन्न \"चलाउनुहोस्\" थिच्नुहोस्।"), isProblem: false)
         }
     }
 
@@ -311,6 +320,8 @@ struct MusicPanel: View {
         vm.pause()
         note = nil
         isImporting = true
+        // The waiting row is at the top and her buttons are at the bottom: glide up to it at once.
+        scrollTick += 1
         let worker = importer
         let projectID = vm.project.id
         Task { @MainActor in
@@ -328,6 +339,8 @@ struct MusicPanel: View {
         vm.pause()
         note = nil
         isImporting = true
+        // The waiting row is at the top and her buttons are at the bottom: glide up to it at once.
+        scrollTick += 1
         let worker = importer
         let projectID = vm.project.id
         Task { @MainActor in
@@ -352,7 +365,7 @@ struct MusicPanel: View {
         vm.setMusic(MusicTrack(fileName: sound.fileName, title: title, volume: keptVolume()))
         Haptics.success()
         showNote(T("This sound is now on your video. Press play to hear it.",
-                   "यो आवाज अब तपाईंको भिडियोमा छ। सुन्न प्ले थिच्नुहोस्।"), isProblem: false)
+                   "यो आवाज अब तपाईंको भिडियोमा छ। सुन्न \"चलाउनुहोस्\" थिच्नुहोस्।"), isProblem: false)
     }
 }
 

@@ -4,7 +4,9 @@ import UIKit
 
 // The "My voice" panel: she presses one of two big buttons, sees 3, 2, 1, and then talks while the video
 // plays without its sound, so the microphone hears only her. What she says is laid over the video a little
-// louder than normal, and the video's own sound and the music are turned down under it.
+// louder than normal. The video's own sound and the music get quieter for the seconds she talks: the
+// sound mix does that by itself (CompositionBuilder), nothing in the project is changed for it.
+// Recording again at the same place replaces the earlier try.
 // Her recordings are listed with Listen and Delete, and one slider sets how loud all of them are.
 
 // MARK: - The recorder
@@ -18,6 +20,9 @@ private struct VoiceTake {
     let fileName: String
     let url: URL
     let start: Double
+    /// Seconds recorded, as the recorder itself counted them when it was stopped. 0 when it could not
+    /// say (it had already stopped by itself): the file is measured then.
+    var length: Double
 }
 
 /// Seconds recorded so far. Its own object so only the small time line redraws while she talks.
@@ -142,20 +147,28 @@ private final class VoiceRecorderBox: ObservableObject {
             return false
         }
         readyFile = nil
-        take = VoiceTake(fileName: file.fileName, url: file.url, start: start)
+        take = VoiceTake(fileName: file.fileName, url: file.url, start: start, length: 0)
         meter.seconds = 0
         phase = .recording
         startMeter()
         return true
     }
 
-    /// Stops recording and hands back the file. The phase becomes saving until `settle()`.
+    /// Stops recording and hands back the file together with its length as the recorder counted it.
+    /// The phase becomes saving until `settle()`.
     func end() -> VoiceTake? {
         meterTask?.cancel()
         meterTask = nil
+        // Asked before the stop: a stopped recorder answers 0.
+        var length: Double = 0
+        if let current = recorder, current.isRecording {
+            length = current.currentTime
+        }
+        if !length.isFinite || length < 0 { length = 0 }
         recorder?.stop()
         recorder = nil
-        let finished = take
+        var finished = take
+        finished?.length = length
         take = nil
         phase = .saving
         return finished
@@ -243,8 +256,14 @@ struct VoicePanel: View {
             // The app is no longer on the screen: nothing keeps recording behind her back.
             if phase == .background { stopEverything(leaving: false) }
         }
+        .onAppear {
+            // Home and Save video call this first, so a recording that is still running is ended and
+            // put on the video before the video is saved, tidied up or made into a file.
+            vm.beforeLeaving = { stopEverything(leaving: false) }
+        }
         .onDisappear {
             stopEverything(leaving: true)
+            vm.beforeLeaving = nil
         }
     }
 
@@ -499,13 +518,28 @@ struct VoicePanel: View {
         // The recording is over: the video gets its sound back at once, whatever happens next.
         giveSoundBack()
         let stoppedAt = model.currentTime
+        // The take goes onto the video at once, from the recorder's own count of its length, with no
+        // waiting in between: Home and Save video come right after this and must find it in the project.
+        // (The sound mix never plays more of a recording than its file holds.)
+        var early: VoiceOver?
+        var earlyReplaced = false
+        if let take = finished, take.length >= 0.3 {
+            let voice = VoiceOver(fileName: take.fileName, start: take.start, duration: take.length, volume: 1.5)
+            earlyReplaced = keep(voice, in: model)
+            early = voice
+        }
+        let keptAtOnce: VoiceOver? = early
+        let replacedAtOnce: Bool = earlyReplaced
         Task { @MainActor in
-            var kept: VoiceOver?
-            if let take = finished {
+            var kept: VoiceOver? = keptAtOnce
+            var replaced: Bool = replacedAtOnce
+            if kept == nil, let take = finished {
+                // The recorder could not say how long it ran (the phone took the microphone away), or
+                // it was very short: measure the file itself.
                 let length = await MediaProbe.duration(of: take.url)
                 if length >= 0.3 {
                     let voice = VoiceOver(fileName: take.fileName, start: take.start, duration: length, volume: 1.5)
-                    keep(voice, in: model)
+                    replaced = keep(voice, in: model)
                     kept = voice
                 } else {
                     try? FileManager.default.removeItem(at: take.url)
@@ -527,9 +561,13 @@ struct VoicePanel: View {
             }
             box.settle()
             Haptics.success()
-            showNote(T("Saved. I made the video's own sound and the music quieter so your voice is clear. The Sound and Music buttons can change that, and Undo takes it all back.",
-                       "सेभ भयो। तपाईंको आवाज प्रस्ट सुनियोस् भनेर भिडियोको आफ्नै आवाज र गीत सानो बनाइदिएँ। \"आवाज\" र \"गीत\" बटनबाट त्यो बदल्न सकिन्छ, र \"फिर्ता\" थिच्दा सबै पहिलेजस्तै हुन्छ।"),
-                     isProblem: false)
+            var saved = T("Saved. While you talk, the video's sound and the music get quieter by themselves.",
+                          "सेभ भयो। तपाईं बोल्दा भिडियोको आवाज र गीत आफैँ सानो हुन्छ।")
+            if replaced {
+                saved += " " + T("Your earlier recording at this place was replaced by this one.",
+                                 "यहाँको पहिलेको रेकर्डिङको सट्टा यो राखियो।")
+            }
+            showNote(saved, isProblem: false)
             // When she has gone on to something else by now, the video stays where she put it.
             guard !model.isPlaying, abs(model.currentTime - stoppedAt) < 0.25 else { return }
             let stillHere = model.activeTool == EditorTool.voice && !box.isAbandoned
@@ -555,30 +593,27 @@ struct VoicePanel: View {
         return false
     }
 
-    /// Puts the recording on the video and makes room for it in the sound, all in ONE change, so one
-    /// press of Undo takes all of it back: her voice a little louder than normal, every clip that plays
-    /// for more than half a second while she talks quieter, and the music quieter.
-    private func keep(_ voice: VoiceOver, in model: EditorViewModel) {
+    /// Puts the recording on the video in ONE change, so one press of Undo takes it back. An older
+    /// recording that the new one covers for at least half of its length is taken out in the same
+    /// change: recording again at the same place replaces the earlier try instead of talking over it
+    /// (a short patch inside a long recording never takes the long one out).
+    /// Nothing else in the project changes: the sound mix turns the video's own sound and the music
+    /// down by itself for the seconds she talks.
+    /// True when an older recording was replaced.
+    private func keep(_ voice: VoiceOver, in model: EditorViewModel) -> Bool {
         let from = voice.start
         let until = voice.start + voice.duration
-        var heard = Set<UUID>()
-        for segment in model.layout.segments {
-            let overlap = min(segment.end, until) - max(segment.start, from)
-            if overlap > 0.5 {
-                heard.insert(segment.clipID)
-            }
-        }
-        let quietClips = heard
+        var replaced = false
         model.apply { project in
+            let before = project.voiceOvers.count
+            project.voiceOvers.removeAll { old in
+                let overlap = min(old.start + old.duration, until) - max(old.start, from)
+                return overlap > 0.3 && overlap >= old.duration * 0.5
+            }
+            replaced = project.voiceOvers.count < before
             project.voiceOvers.append(voice)
-            for index in project.clips.indices where quietClips.contains(project.clips[index].id) {
-                project.clips[index].volume = min(project.clips[index].volume, 0.25)
-            }
-            if var music = project.music {
-                music.volume = min(music.volume, 0.15)
-                project.music = music
-            }
         }
+        return replaced
     }
 
     private func listen(_ voice: VoiceOver) {
@@ -592,9 +627,10 @@ struct VoicePanel: View {
         vm.pause()
         vm.deleteVoiceOver(id)
         pendingDeleteID = nil
-        // Deleting takes her voice away but leaves the video's sound and the music as quiet as they were made.
-        showNote(T("The recording is deleted. If the video is now too quiet, the Sound and Music buttons make it louder.",
-                   "रेकर्डिङ मेटियो। अब भिडियोको आवाज सानो लागेमा \"आवाज\" र \"गीत\" बटनबाट ठूलो बनाउन सकिन्छ।"),
+        // The video's own sound and the music are loud again there by themselves: only the mix had
+        // turned them down under her voice.
+        showNote(T("The recording is deleted. Press Undo at the top to bring it back.",
+                   "रेकर्डिङ मेटियो। फेरि ल्याउन माथिको \"फिर्ता\" थिच्नुहोस्।"),
                  isProblem: false)
     }
 
@@ -664,29 +700,30 @@ private struct VoiceHereButton: View {
     /// At the very end of the video the recording starts again from the beginning.
     private var atEnd: Bool { clock.time >= total - 0.06 }
 
+    /// At the start and at the end of the video this button would do just what the red one above it
+    /// does. It is shown only once the slider is inside the video, where "Talk from 0:12" means something.
+    private var isDifferent: Bool { clock.time >= 0.5 && !atEnd }
+
     private var startText: String {
-        let time = atEnd ? 0 : clock.time
-        return TimeText.clock(time)
+        return TimeText.clock(clock.time)
     }
 
     private var line: String {
-        if atEnd {
-            return T("The video is at its end, so this also starts at the beginning.",
-                     "भिडियो अन्त्यमा पुगेको छ, त्यसैले यो पनि सुरुबाटै सुरु हुन्छ।")
-        }
         return T("\(startText) is where the slider is now.",
                  "\(startText) भनेको अहिले स्लाइडर भएको ठाउँ हो।")
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            VoiceHugeButton(title: T("Talk from \(startText)", "\(startText) बाट बोल्नुहोस्"),
-                            icon: "mic.fill", id: "voice.recordHere", quiet: true, action: action)
-            Text(line)
-                .font(Theme.smallFont)
-                .foregroundColor(Theme.textDim)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("voice.startLine")
+        if isDifferent {
+            VStack(alignment: .leading, spacing: 6) {
+                VoiceHugeButton(title: T("Talk from \(startText)", "\(startText) बाट बोल्नुहोस्"),
+                                icon: "mic.fill", id: "voice.recordHere", quiet: true, action: action)
+                Text(line)
+                    .font(Theme.smallFont)
+                    .foregroundColor(Theme.textDim)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("voice.startLine")
+            }
         }
     }
 }

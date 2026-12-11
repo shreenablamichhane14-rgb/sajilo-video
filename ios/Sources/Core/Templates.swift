@@ -27,7 +27,7 @@ struct VideoTemplate: Identifiable, Hashable {
     var transition: TransitionStyle
     /// A tune of `BuiltInMusic`. nil = this style brings no music.
     var tuneID: String?
-    /// 0 to 1.
+    /// 0 to 1. On a video with sound of its own the tune comes in quieter (`VideoTemplate.musicLevel`).
     var musicVolume: Double
     /// Words shown for the first 3.5 seconds, for example "Happy Birthday!". nil = none.
     var openingEN: String?
@@ -233,6 +233,38 @@ extension VideoTemplate {
     static var plainTuneID: String? {
         return BuiltInMusic.all.first?.id
     }
+    /// The loudest a tune that the phone chose may play on a video in which people can be heard.
+    static let musicUnderVoices: Double = 0.15
+
+    /// How loud a tune that the phone puts on by itself should be: `wanted` on a video made of photos and
+    /// silent clips, and quiet (at most `musicUnderVoices`) when a clip has sound of its own, so the tune
+    /// stays under the people talking. Her own loudness is never passed through here.
+    static func musicLevel(_ wanted: Double, for project: Project) -> Double {
+        let hasVoices: Bool = project.clips.contains(where: { clip in
+            clip.kind == ClipKind.video && clip.hasAudio && clip.volume > 0.001
+        })
+        return hasVoices ? min(wanted, VideoTemplate.musicUnderVoices) : wanted
+    }
+
+    /// Keeps the closing words of a style on the last seconds of the video. Call it after the length of
+    /// the video changed (the editor does, on every such change). Only words a style put there, that
+    /// still last `closingSeconds` and do not start at the beginning, are moved: the opening words and
+    /// her own texts stay where they are. On a video too short for closing words (the rule of `apply`)
+    /// they wait just past the end, where nothing draws them, and come back when the video is longer.
+    static func retimeClosingWords(in project: inout Project) {
+        let total: Double = project.layout.total
+        var wanted: Double = max(total - VideoTemplate.closingSeconds, 0)
+        if total < VideoTemplate.shortVideoSeconds {
+            wanted = total + VideoTemplate.closingSeconds
+        }
+        for index in project.overlays.indices {
+            let item: TextOverlay = project.overlays[index]
+            guard item.fromTemplate, item.kind == OverlayKind.text, item.start > 0.01,
+                  let seconds = item.duration,
+                  VideoTemplate.same(seconds, VideoTemplate.closingSeconds) else { continue }
+            project.overlays[index].start = wanted
+        }
+    }
 
     /// Puts this style on the video. Pure and repeatable: the same style a second time changes nothing.
     /// It never removes, reorders or trims a clip, and it leaves alone what she chose herself: a look on
@@ -303,8 +335,9 @@ extension VideoTemplate {
             if let wanted = tuneID, let tune = BuiltInMusic.tune(id: wanted) {
                 // Already this tune (the same style again): left alone, so her loudness stays.
                 if project.music?.builtInID != tune.id {
+                    // Quiet when people talk in the video, the style's own loudness on photos.
                     project.music = MusicTrack(builtInID: tune.id, title: T(tune.titleEN, tune.titleNE),
-                                               volume: musicVolume)
+                                               volume: VideoTemplate.musicLevel(musicVolume, for: project))
                 }
             } else {
                 project.music = nil

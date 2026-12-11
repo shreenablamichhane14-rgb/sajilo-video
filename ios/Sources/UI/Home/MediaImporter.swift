@@ -301,11 +301,56 @@ extension MediaImporter {
     /// The words for `LoadingOverlay` while an import runs, for example "Getting your videos ready" and "2 of 5".
     var progressText: String {
         guard total > 1 else {
-            return T("Getting your video ready", "तपाईंको भिडियो तयार हुँदैछ")
+            return T("Getting your video ready", "तपाईंको भिडियो तयार हुँदैछ") + "\n"
+                + T("A long video can take a minute.", "लामो भिडियोलाई एक मिनेट जति लाग्न सक्छ।")
         }
         let current = min(done + 1, total)
         return T("Getting your videos ready", "तपाईंका भिडियो तयार हुँदैछन्") + "\n"
             + T("\(current) of \(total)", "\(total) मध्ये \(current)")
+    }
+}
+
+/// What Home and the Add sheet say when some or all of the picked items did not come in.
+/// The usual reason is a photo or video that still lives in iCloud while the internet is off.
+enum HomeImportWords {
+    /// "3 of 10 could not be loaded and were left out."
+    static func leftOut(missing: Int, picked: Int) -> String {
+        if missing == 1 {
+            return T("1 of \(picked) could not be loaded and was left out.",
+                     "\(picked) मध्ये 1 वटा खोल्न सकिएन, त्यसैले त्यो यो भिडियोमा छैन।")
+        }
+        return T("\(missing) of \(picked) could not be loaded and were left out.",
+                 "\(picked) मध्ये \(missing) वटा खोल्न सकिएन, त्यसैले ती यो भिडियोमा छैनन्।")
+    }
+
+    /// The second line under `leftOut` on Home: the video opens next, and Add is the way to bring them in.
+    static func leftOutHelpOnHome(missing: Int) -> String {
+        if missing == 1 {
+            return T("It may still be in iCloud. Connect to the internet and put it in with \"Add\".",
+                     "त्यो अझै iCloud मा हुन सक्छ। इन्टरनेट खोल्नुहोस् र \"थप्नुहोस्\" थिचेर त्यो फेरि राख्नुहोस्।")
+        }
+        return T("They may still be in iCloud. Connect to the internet and put them in with \"Add\".",
+                 "ती अझै iCloud मा हुन सक्छन्। इन्टरनेट खोल्नुहोस् र \"थप्नुहोस्\" थिचेर ती फेरि राख्नुहोस्।")
+    }
+
+    /// The same line inside the Add sheet, where she has just pressed Add.
+    static func leftOutHelpInAdd(missing: Int) -> String {
+        if missing == 1 {
+            return T("It may still be in iCloud. Connect to the internet and press \"Add\" once more.",
+                     "त्यो अझै iCloud मा हुन सक्छ। इन्टरनेट खोल्नुहोस् र फेरि एकपटक \"थप्नुहोस्\" थिच्नुहोस्।")
+        }
+        return T("They may still be in iCloud. Connect to the internet and press \"Add\" once more.",
+                 "ती अझै iCloud मा हुन सक्छन्। इन्टरनेट खोल्नुहोस् र फेरि एकपटक \"थप्नुहोस्\" थिच्नुहोस्।")
+    }
+
+    /// Nothing of what she picked came in.
+    static var nothingOpened: String {
+        T("What you chose could not be opened.", "छानेका भिडियो वा फोटो खोल्न सकिएन।")
+    }
+
+    static var nothingOpenedHelp: String {
+        T("Check that the internet is on. Then press \"Choose from Photos\" and try again.",
+          "इन्टरनेट खुलेको छ कि छैन हेर्नुहोस्। अनि \"ग्यालरीबाट छान्नुहोस्\" थिचेर फेरि प्रयास गर्नुहोस्।")
     }
 }
 

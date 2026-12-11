@@ -113,7 +113,8 @@ jobs:
     # Skipped for a push whose commit message contains "[build only]".
     if: ${{ (github.event_name == 'workflow_dispatch' && inputs.tests) || (github.event_name == 'push' && !contains(github.event.head_commit.message, '[build only]')) }}
     runs-on: ${{ inputs.test_runner || 'macos-latest' }}
-    timeout-minutes: 45
+    # The Intel runner is about four times slower than Apple silicon: the whole job can take an hour there.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 

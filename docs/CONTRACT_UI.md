@@ -215,18 +215,25 @@ The clip tools work on `vm.currentClip` (the clip under the playhead); it can be
   "Choose a song from Files" `music.fromFiles` (`.fileImporter` for `.audio`, then
   `MediaImporter.importAudioFile`), and when music is set: its name, a `StepSlider` `music.volume`, and "Remove
   music" `music.remove`. Choosing a tune calls `vm.setMusic(MusicTrack(builtInID: ..., title: ...))`.
-- `VoicePanel.swift` "My voice": a very large red "Start talking" `voice.record` / "Stop" `voice.stop`. Recording
-  uses `AVAudioRecorder` (AAC .m4a into a `ProjectStore.shared.newMediaFile`), asks for the microphone
-  (`AVAudioSession.sharedInstance().requestRecordPermission`), sets the session to `.playAndRecord` with
-  `.defaultToSpeaker`, starts at the playhead and plays the video from there while recording (so she talks over
-  what she sees), and on stop adds `VoiceOver(fileName:start:duration:)` and calls `vm.configureAudioSession()`.
-  Lists the recordings with "Delete" `voice.delete.<index>`. If the microphone is refused, say how to allow it.
-  The simulator has no microphone: never crash, show the failure text.
+- `VoicePanel.swift` "My voice". Changed after the first try on a real phone (2026-12-11).
+  Two start buttons: a very large "Talk over the whole video" `voice.record` (goes to the beginning first) and a
+  quieter "Talk from 0:05" `voice.recordHere` (from the playhead). Then a 3, 2, 1 countdown `voice.countdown`,
+  then recording with a big red time and a large "Stop" `voice.stop`. While she records the video plays SILENT
+  (`vm.player.isMuted`), so the microphone hears only her; it ends at Stop or at the end of the video and the take
+  is kept by itself (a new take replaces an older one at the same place). The `VoiceOver` is added at volume 1.5
+  and nothing else in the project changes: the MIXER (`CompositionBuilder`) turns the clip sound to a quarter and
+  the music to a third only for the seconds she talks, with 0.3 s slopes. The stretch is then played back to
+  her. Home and Save video end a running recording first (`vm.beforeLeaving`). One slider `voice.volume` sets the loudness of all recordings; the list keeps Listen `voice.play.<index>` and
+  Delete `voice.delete.<index>` (asks first). Recording uses `AVAudioRecorder` (AAC .m4a into a
+  `ProjectStore.shared.newMediaFile`), the session `.playAndRecord` with `.defaultToSpeaker`, and
+  `vm.configureAudioSession()` afterwards. No microphone (the simulator) or a refusal: a kind line, never a crash.
 
 ### F. Saving the finished video  (`ios/Sources/UI/Export/`)
 Changed after the first try on a real phone (2026-12-11): one tap, no choices.
-- `ExportFlowView.swift`: `struct ExportFlowView: View` with `init(vm: EditorViewModel, onClose: @escaping () -> Void)`.
-  It starts making the video in best quality the moment it appears: a large percentage, "Please keep the app
+- `ExportFlowView.swift`: `struct ExportFlowView: View` with
+  `init(vm: EditorViewModel, onClose: @escaping () -> Void, onFinished: @escaping () -> Void)` ("Finished" calls
+  `onFinished` and the editor then goes Home; a video that was already saved unchanged shows the saved page at once,
+  with no second export and no second copy in the gallery). It starts making the video in best quality the moment it appears: a large percentage, "Please keep the app
   open", "Cancel" `export.cancel`. When the file is made it goes into Photos and the finished page shows a tick,
   the title with identifier `export.success`, the length, "See it in Photos" `export.openPhotos`, "Share"
   `export.share`, "Finished" `export.done` and a quiet "Make a smaller copy for sending" `export.small`

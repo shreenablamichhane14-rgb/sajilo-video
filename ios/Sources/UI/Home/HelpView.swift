@@ -17,13 +17,13 @@ struct HelpView: View {
                              "भिडियोको तल बटनहरूको लहर छ। भिडियो छोटो बनाउन, अक्षर लेख्न वा गीत राख्न कुनै एउटा थिच्नुहोस्।")),
             HelpStep(id: 4, icon: "play.fill",
                      text: T("Press the play button to watch it. If you do not like a change, press the Undo button at the top.",
-                             "हेर्नको लागि प्ले बटन थिच्नुहोस्। कुनै कुरा मन परेन भने माथिको \"फिर्ता\" बटन थिच्नुहोस्।")),
+                             "हेर्नको लागि \"चलाउनुहोस्\" बटन थिच्नुहोस्। कुनै कुरा मन परेन भने माथिको \"फिर्ता\" बटन थिच्नुहोस्।")),
             HelpStep(id: 5, icon: "square.and.arrow.down",
                      text: T("When you like it, press the green \"Save video\" button. Your video goes into Photos.",
                              "मन परेपछि हरियो \"भिडियो सेभ गर्नुहोस्\" बटन थिच्नुहोस्। भिडियो तपाईंको ग्यालरीमा बस्छ।")),
             HelpStep(id: 6, icon: "square.and.arrow.up",
                      text: T("Then press \"Share\" to send it to your family.",
-                             "त्यसपछि परिवारलाई पठाउन \"सेयर\" थिच्नुहोस्।"))
+                             "त्यसपछि परिवारलाई दिन \"पठाउनुहोस्\" थिच्नुहोस्।"))
         ]
     }
 

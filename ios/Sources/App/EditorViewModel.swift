@@ -117,7 +117,9 @@ final class EditorViewModel: ObservableObject {
     func play() {
         guard player.currentItem != nil, duration > 0 else { return }
         stopAt = nil
-        if clock.time >= duration - 0.06 { seek(to: 0) }
+        // Near the very end (where Shorten and Cut leave the playhead) Play starts from the beginning,
+        // so the button never gives a dead press.
+        if clock.time >= duration - 0.3 { seek(to: 0) }
         player.play()
         isPlaying = true
     }
@@ -225,14 +227,20 @@ final class EditorViewModel: ObservableObject {
 
     /// Every change goes through here. It records an undo step, refreshes the preview and saves.
     /// `coalesce`: calls with the same key less than 1.2 s apart share ONE undo step. Pass a key for
-    /// sliders and drags (for example "volume"), nothing for a single tap.
+    /// sliders and drags (for example "volume"), nothing for a single tap. Typing is slow: a key that
+    /// starts with "text.edit" shares one step for up to 60 s between letters (`endCoalescing()` ends it).
     func apply(coalesce key: String? = nil, _ change: (inout Project) -> Void) {
         var next = project
         change(&next)
         next.sanitize()
+        // The closing words of a style stay on the last seconds when the length of the video changes.
+        if abs(next.layout.total - layout.total) > 0.0005 {
+            VideoTemplate.retimeClosingWords(in: &next)
+        }
         guard next != project else { return }
         let now = Date()
-        let merge = key != nil && key == coalesceKey && now.timeIntervalSince(coalesceAt) < 1.2
+        let window: TimeInterval = (key?.hasPrefix("text.edit") == true) ? 60 : 1.2
+        let merge = key != nil && key == coalesceKey && now.timeIntervalSince(coalesceAt) < window
         // Answering the "What is this video for?" question is not something Undo should bring back:
         // the step that is kept for Undo already counts as answered.
         var previous = project
@@ -245,6 +253,11 @@ final class EditorViewModel: ObservableObject {
         coalesceKey = key
         coalesceAt = now
         commit(next)
+    }
+
+    /// Makes the next change start a new Undo step, whatever its key. Call it when a text box is left.
+    func endCoalescing() {
+        coalesceKey = nil
     }
 
     func undo() {
@@ -329,27 +342,19 @@ final class EditorViewModel: ObservableObject {
         return true
     }
 
-    /// Throws away the part of the clip under the playhead that lies before (or after) the playhead.
-    /// False when the playhead is too close to that clip's beginning or end (less than a quarter second).
+    /// "Remove everything before here" / "after here": throws away the part of the video that lies before
+    /// (or after) the playhead: that part of the clip under the playhead and every clip before (after) it.
+    /// One change, so one Undo brings it all back. False when nothing would change, or when the playhead
+    /// is so close to the far edge of its clip (less than a quarter second) that nothing of it would be left.
     @discardableResult
     func removePartOfCurrentClip(beforePlayhead: Bool) -> Bool {
-        guard let clip = currentClip, let seg = layout.segment(for: clip.id) else { return false }
-        let local = clock.time - seg.start
-        let rest = seg.duration - local
-        guard local > 0.25, rest > 0.25 else { return false }
-        updateClip(clip.id) { c in
-            switch c.kind {
-            case .video:
-                let cut = c.trimStart + local * c.speed
-                if beforePlayhead {
-                    c.trimStart = cut
-                } else {
-                    c.trimEnd = cut
-                }
-            case .photo:
-                c.photoDuration = beforePlayhead ? rest : local
-            }
+        guard let clip = currentClip else { return false }
+        let time = clock.time
+        var changed = false
+        apply { p in
+            changed = p.removePart(beforePlayhead: beforePlayhead, clipID: clip.id, time: time)
         }
+        guard changed else { return false }
         if beforePlayhead {
             selectClip(clip.id)
         } else if let after = layout.segment(for: clip.id) {
@@ -459,6 +464,7 @@ final class EditorViewModel: ObservableObject {
     func closeTool() {
         activeTool = nil
         selectedOverlayID = nil
+        endCoalescing()
     }
 
     // MARK: Saving and closing
@@ -468,8 +474,13 @@ final class EditorViewModel: ObservableObject {
         ProjectStore.shared.save(project)
     }
 
+    /// Work an open panel must finish before the editor is left or the video is saved (the voice panel
+    /// ends a running recording here, so the take is in the project). The panel sets and clears it.
+    var beforeLeaving: (() -> Void)?
+
     /// Call once when the editor is left for good (the Home button), never from onDisappear.
     func shutdown() {
+        beforeLeaving?()
         guard !isShutDown else { return }
         isShutDown = true
         rebuildTask?.cancel()
@@ -554,6 +565,53 @@ final class EditorViewModel: ObservableObject {
             }
         seek(to: target)
         if resume { player.play() }
+    }
+}
+
+extension Project {
+    /// The work of "Remove everything before here" (or "after here") on plain values, so it can be tested
+    /// without a player. `time` is a second of the finished video inside the clip `clipID`.
+    /// Before: needs more than a quarter second of that clip after `time`; the clip loses its beginning
+    /// when `time` is more than a quarter second into it, and every earlier clip goes.
+    /// After: the mirror image. True when something changed.
+    mutating func removePart(beforePlayhead: Bool, clipID: UUID, time: Double) -> Bool {
+        guard let index = clipIndex(id: clipID), let seg = layout.segment(for: clipID) else { return false }
+        let edge: Double = 0.25
+        let local: Double = time - seg.start
+        let rest: Double = seg.duration - local
+        if beforePlayhead {
+            guard rest > edge else { return false }
+            let trims: Bool = local > edge
+            guard trims || index > 0 else { return false }
+            if trims {
+                switch clips[index].kind {
+                case .video:
+                    clips[index].trimStart = clips[index].trimStart + local * clips[index].speed
+                case .photo:
+                    clips[index].photoDuration = rest
+                }
+            }
+            if index > 0 {
+                clips.removeFirst(index)
+            }
+        } else {
+            guard local > edge else { return false }
+            let trims: Bool = rest > edge
+            let lastIndex: Int = clips.count - 1
+            guard trims || index < lastIndex else { return false }
+            if trims {
+                switch clips[index].kind {
+                case .video:
+                    clips[index].trimEnd = clips[index].trimStart + local * clips[index].speed
+                case .photo:
+                    clips[index].photoDuration = local
+                }
+            }
+            if index < lastIndex {
+                clips.removeLast(lastIndex - index)
+            }
+        }
+        return true
     }
 }
 

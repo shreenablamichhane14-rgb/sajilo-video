@@ -15,6 +15,10 @@ struct HomeView: View {
     @State private var isBusy = false
     @State private var showCameraBlocked = false
     @State private var notice: String?
+    /// A second, quieter line under `notice`.
+    @State private var noticeDetail: String?
+    /// A new video that waits behind a message: it opens when she presses OK.
+    @State private var pendingOpen: UUID?
     @State private var deleteTarget: Project?
 
     var body: some View {
@@ -170,10 +174,11 @@ struct HomeView: View {
         } else if let text = notice {
             HomeMessageCard(
                 text: text,
+                detail: noticeDetail,
                 primaryTitle: T("OK", "हुन्छ"),
                 primaryIcon: "checkmark",
                 primaryID: "home.message.ok",
-                onPrimary: { notice = nil })
+                onPrimary: { closeNotice() })
         }
     }
 
@@ -182,6 +187,16 @@ struct HomeView: View {
     private func open(_ project: Project) {
         guard !isBusy else { return }
         router.open(project.id)
+    }
+
+    /// The OK button of a message. When a new video waits behind the message, it opens now.
+    private func closeNotice() {
+        notice = nil
+        noticeDetail = nil
+        if let id = pendingOpen {
+            pendingOpen = nil
+            router.open(id)
+        }
     }
 
     private func startRecording() {
@@ -203,6 +218,8 @@ struct HomeView: View {
     private func importRecording(_ url: URL) {
         guard !isBusy else { return }
         isBusy = true
+        // Fetching and copying can take minutes: the phone must not dim and lock in the middle.
+        UIApplication.shared.isIdleTimerDisabled = true
         let started = Date()
         Task { @MainActor in
             // Like the phone's own camera: what she records is kept in her gallery too.
@@ -212,39 +229,56 @@ struct HomeView: View {
             let project = store.createProject()
             let clips = await importer.importRecording(at: url, projectID: project.id)
             await HomeImportPacing.settle(since: started)
-            finishNewProject(project, clips: clips,
+            finishNewProject(project, clips: clips, picked: 1,
                              failure: T("The video you recorded could not be opened. Please try once more.",
-                                        "खिचेको भिडियो खोल्न सकिएन। कृपया फेरि एकपटक प्रयास गर्नुहोस्।"))
+                                        "खिचेको भिडियो खोल्न सकिएन। कृपया फेरि एकपटक प्रयास गर्नुहोस्।"),
+                             failureDetail: nil)
         }
     }
 
     private func importPicked(_ items: [PhotosPickerItem]) {
         guard !isBusy else { return }
         isBusy = true
+        // Fetching and copying can take minutes: the phone must not dim and lock in the middle.
+        UIApplication.shared.isIdleTimerDisabled = true
         let started = Date()
+        let picked = items.count
         Task { @MainActor in
             let project = store.createProject()
             let clips = await importer.importPicked(items, projectID: project.id)
             await HomeImportPacing.settle(since: started)
-            finishNewProject(project, clips: clips,
-                             failure: T("What you chose could not be opened. Please press \"Choose from Photos\" and try again.",
-                                        "छानेका भिडियो वा फोटो खोल्न सकिएन। कृपया \"ग्यालरीबाट छान्नुहोस्\" थिचेर फेरि प्रयास गर्नुहोस्।"))
+            finishNewProject(project, clips: clips, picked: picked,
+                             failure: HomeImportWords.nothingOpened,
+                             failureDetail: HomeImportWords.nothingOpenedHelp)
         }
     }
 
     /// Fills the new project and opens it, or removes it again when nothing came in.
-    private func finishNewProject(_ project: Project, clips: [Clip], failure: String) {
+    /// When only some of the `picked` items came in, it first says how many are missing and why.
+    private func finishNewProject(_ project: Project, clips: [Clip], picked: Int, failure: String,
+                                  failureDetail: String?) {
         isBusy = false
+        UIApplication.shared.isIdleTimerDisabled = false
         guard !clips.isEmpty else {
             store.delete(project.id)
             Haptics.warning()
             notice = failure
+            noticeDetail = failureDetail
             return
         }
         var filled = project
         filled.clips = clips
         store.save(filled)
-        router.open(filled.id)
+        let missing = picked - clips.count
+        guard missing > 0 else {
+            router.open(filled.id)
+            return
+        }
+        // Some could not be fetched (usually iCloud with no internet). Say so before the video opens.
+        Haptics.warning()
+        pendingOpen = filled.id
+        notice = HomeImportWords.leftOut(missing: missing, picked: picked)
+        noticeDetail = HomeImportWords.leftOutHelpOnHome(missing: missing)
     }
 }
 

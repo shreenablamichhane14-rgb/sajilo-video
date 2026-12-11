@@ -13,7 +13,7 @@ struct ArrangePanel: View {
 
     var body: some View {
         PanelScaffold(title: T("Order", "क्रम"),
-                      hint: T("Move this clip earlier or later.", "यो भिडियो अगाडि वा पछाडि सार्नुहोस्।"),
+                      hint: T("Move this clip earlier or later.", "यो टुक्रा अगाडि वा पछाडि सार्नुहोस्।"),
                       onDone: { vm.closeTool() }) {
             if let clip = vm.currentClip, let index = vm.currentClipIndex {
                 if asking {
@@ -57,7 +57,7 @@ struct ArrangePanel: View {
                 BigButton(T("Make a copy", "अर्को उस्तै बनाउनुहोस्"), icon: "square.on.square", kind: .secondary, id: "arrange.copy") {
                     vm.duplicateClip(clip.id)
                 }
-                BigButton(T("Delete this clip", "यो भिडियो मेटाउनुहोस्"), icon: "trash", kind: .danger, id: "arrange.delete") {
+                BigButton(T("Delete this clip", "यो टुक्रा मेटाउनुहोस्"), icon: "trash", kind: .danger, id: "arrange.delete") {
                     vm.pause()
                     asking = true
                 }
@@ -80,7 +80,7 @@ struct ArrangePanel: View {
                     vm.deleteClip(clip.id)
                 }
             }
-            ClipPanelNote(T("You can get it back with Undo at the top.", "माथिको Undo थिचेर फेरि ल्याउन सकिन्छ।"))
+            ClipPanelNote(T("You can get it back with Undo at the top.", "माथिको \"फिर्ता\" थिचे यो फेरि आउँछ।"))
         }
     }
 }

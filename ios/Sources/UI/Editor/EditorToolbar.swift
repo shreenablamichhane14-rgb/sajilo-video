@@ -6,7 +6,7 @@ struct EditorToolbar: View {
     let vm: EditorViewModel
     let onDelete: () -> Void
 
-    /// Index of the tool at the left edge after the last press of "More".
+    /// Place in the row (`rowIDs`) of the button at the left edge after the last press of "More".
     @State private var page: Int = 0
 
     init(vm: EditorViewModel, onDelete: @escaping () -> Void) {
@@ -20,6 +20,15 @@ struct EditorToolbar: View {
     ]
     private static let step: Int = 3
     private static let deleteID: String = "tool.delete"
+    /// How many tools stand before Delete: Magic, Styles, Shorten, Cut. Delete then sits beside Cut,
+    /// one press of "More" from the start, because taking a piece out is an everyday job.
+    private static let toolsBeforeDelete: Int = 4
+    /// The row as it is drawn, left to right: the tools with Delete among them. "More" walks along this.
+    private static let rowIDs: [String] = {
+        var ids: [String] = EditorToolbar.order.map { $0.rawValue }
+        ids.insert(EditorToolbar.deleteID, at: min(EditorToolbar.toolsBeforeDelete, ids.count))
+        return ids
+    }()
 
     private static func title(_ tool: EditorTool) -> String {
         switch tool {
@@ -77,8 +86,9 @@ struct EditorToolbar: View {
             }
             .onAppear {
                 // Come back to the tool she just used, not to the start of the row.
-                if let last = vm.lastTool, let index = EditorToolbar.order.firstIndex(of: last), index >= 3 {
-                    page = min(index, EditorToolbar.order.count - 1)
+                if let last = vm.lastTool, let index = EditorToolbar.rowIDs.firstIndex(of: last.rawValue),
+                   index >= 3 {
+                    page = min(index, EditorToolbar.rowIDs.count - 1)
                     proxy.scrollTo(last.rawValue, anchor: .center)
                 }
             }
@@ -90,22 +100,29 @@ struct EditorToolbar: View {
 
     private var toolRow: some View {
         HStack(spacing: 10) {
-            ForEach(EditorToolbar.order) { tool in
-                ToolButton(EditorToolbar.title(tool), icon: EditorToolbar.icon(tool), id: "tool." + tool.rawValue) {
-                    vm.openTool(tool)
-                }
-                .id(tool.rawValue)
+            ForEach(Array(EditorToolbar.order.prefix(EditorToolbar.toolsBeforeDelete))) { tool in
+                toolButton(tool)
             }
             ToolButton(T("Delete", "मेटाउने"), icon: "trash", tint: Theme.danger, id: "tool.delete") {
                 onDelete()
             }
             .id(EditorToolbar.deleteID)
+            ForEach(Array(EditorToolbar.order.dropFirst(EditorToolbar.toolsBeforeDelete))) { tool in
+                toolButton(tool)
+            }
         }
         .padding(.horizontal, 12)
     }
 
+    private func toolButton(_ tool: EditorTool) -> some View {
+        ToolButton(EditorToolbar.title(tool), icon: EditorToolbar.icon(tool), id: "tool." + tool.rawValue) {
+            vm.openTool(tool)
+        }
+        .id(tool.rawValue)
+    }
+
     private func moreButton(_ proxy: ScrollViewProxy) -> some View {
-        let atEnd = page >= EditorToolbar.order.count
+        let atEnd = page >= EditorToolbar.rowIDs.count
         return Button(action: {
             Haptics.tap()
             showMore(proxy)
@@ -129,9 +146,10 @@ struct EditorToolbar: View {
         .accessibilityIdentifier("tool.more")
     }
 
-    /// Three tools further on each press. From the end it goes back to the beginning.
+    /// Three buttons further on each press. From the end it goes back to the beginning.
     private func showMore(_ proxy: ScrollViewProxy) {
-        let count = EditorToolbar.order.count
+        let ids = EditorToolbar.rowIDs
+        let count = ids.count
         var next = page + EditorToolbar.step
         if page >= count {
             next = 0
@@ -141,9 +159,10 @@ struct EditorToolbar: View {
         page = next
         withAnimation(.easeInOut(duration: 0.3)) {
             if next >= count {
-                proxy.scrollTo(EditorToolbar.deleteID, anchor: .trailing)
+                // The last tool of the row (Delete now stands near the start, beside Cut).
+                proxy.scrollTo(ids[count - 1], anchor: .trailing)
             } else {
-                proxy.scrollTo(EditorToolbar.order[next].rawValue, anchor: .leading)
+                proxy.scrollTo(ids[next], anchor: .leading)
             }
         }
     }

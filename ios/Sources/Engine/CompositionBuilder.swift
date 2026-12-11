@@ -45,6 +45,143 @@ fileprivate struct RenderVideoPlacement {
     let audioKey: CMPersistentTrackID?
 }
 
+/// One stretch of the finished video in which her own voice is heard. Times are ticks of 1/600 s.
+fileprivate struct RenderTalkSpan {
+    let startTicks: Int64
+    let endTicks: Int64
+}
+
+/// The seconds she talks over the video. While she talks the clips' own sound and the music are turned
+/// down, in the mix only: the project keeps the loudness she chose, so deleting a recording brings the
+/// full sound back by itself.
+fileprivate struct RenderTalkPlan {
+    /// What is left of a clip's own sound while she talks.
+    static let clipShare: Float = 0.25
+    /// What is left of the music while she talks.
+    static let musicShare: Float = 0.33
+    /// The sound goes down over the 0.3 s before she starts and comes back over the 0.3 s after she ends.
+    static let slopeTicks: Int64 = 180
+    /// Recordings less than 1 s apart count as one stretch, so the sound does not pump up in between.
+    static let joinTicks: Int64 = 600
+
+    /// In time order, inside the video, at least `joinTicks` apart.
+    let spans: [RenderTalkSpan]
+
+    init(voices: [RenderTalkSpan], totalTicks: Int64) {
+        let ordered = voices.sorted { first, second in
+            if first.startTicks != second.startTicks { return first.startTicks < second.startTicks }
+            return first.endTicks < second.endTicks
+        }
+        var joined: [RenderTalkSpan] = []
+        for voice in ordered {
+            let start = min(max(voice.startTicks, 0), totalTicks)
+            let end = min(max(voice.endTicks, 0), totalTicks)
+            if end <= start { continue }
+            if let last = joined.last, start - last.endTicks < RenderTalkPlan.joinTicks {
+                joined[joined.count - 1] = RenderTalkSpan(startTicks: last.startTicks,
+                                                          endTicks: max(last.endTicks, end))
+            } else {
+                joined.append(RenderTalkSpan(startTicks: start, endTicks: end))
+            }
+        }
+        spans = joined
+    }
+
+    /// The share of its own loudness another sound keeps at a time: 1 away from her voice, `quiet`
+    /// under it, and a straight slope in between.
+    func share(at tick: Int64, under quiet: Float) -> Float {
+        let slope = RenderTalkPlan.slopeTicks
+        for span in spans {
+            if tick <= span.startTicks - slope || tick >= span.endTicks + slope { continue }
+            if tick < span.startTicks {
+                let done = Float(tick - (span.startTicks - slope)) / Float(slope)
+                return 1 + (quiet - 1) * done
+            }
+            if tick <= span.endTicks { return quiet }
+            let done = Float(tick - span.endTicks) / Float(slope)
+            return quiet + (1 - quiet) * done
+        }
+        return 1
+    }
+
+    /// The times strictly between `low` and `high` at which that share starts or stops changing.
+    func turningTicks(after low: Int64, before high: Int64) -> [Int64] {
+        let slope = RenderTalkPlan.slopeTicks
+        var result: [Int64] = []
+        for span in spans {
+            let candidates: [Int64] = [span.startTicks - slope, span.startTicks,
+                                       span.endTicks, span.endTicks + slope]
+            for tick in candidates where tick > low && tick < high {
+                result.append(tick)
+            }
+        }
+        return result
+    }
+}
+
+/// How loud one sound is at one time.
+fileprivate struct RenderVolumePoint {
+    let tick: Int64
+    let volume: Float
+}
+
+/// The loudness of one sound over its time as ONE list of points in time order, and that list written
+/// into the audio mix. Everything that changes the loudness (the cross-fade with a neighbour, the
+/// music's fade at the end, her voice) ends up in the same list, so no two ramps can overlap in time.
+fileprivate enum RenderVolumeCurve {
+
+    /// A sound that rises from silence between `startTicks` and `fullFrom`, plays at `volume` until
+    /// `fullUntil` and falls to silence at `endTicks` (no rise when `fullFrom` is the start, no fall when
+    /// `fullUntil` is the end), turned down to `quiet` of that while she talks.
+    static func points(startTicks: Int64, fullFrom: Int64, fullUntil: Int64, endTicks: Int64,
+                       volume: Float, talk: RenderTalkPlan, quiet: Float) -> [RenderVolumePoint] {
+        guard endTicks > startTicks else { return [] }
+        let riseEnd = min(max(fullFrom, startTicks), endTicks)
+        let fallStart = min(max(fullUntil, riseEnd), endTicks)
+        var ticks: Set<Int64> = [startTicks, riseEnd, fallStart, endTicks]
+        for tick in talk.turningTicks(after: startTicks, before: endTicks) {
+            ticks.insert(tick)
+        }
+        var result: [RenderVolumePoint] = []
+        for tick in ticks.sorted() {
+            var own: Float = volume
+            if tick < riseEnd {
+                own = volume * Float(tick - startTicks) / Float(riseEnd - startTicks)
+            } else if tick > fallStart {
+                own = volume * Float(endTicks - tick) / Float(endTicks - fallStart)
+            }
+            let share: Float = talk.share(at: tick, under: quiet)
+            result.append(RenderVolumePoint(tick: tick, volume: own * share))
+        }
+        return result
+    }
+
+    /// Writes the points in time order: a ramp between two points of different loudness, nothing between
+    /// two of the same loudness (the level reached last stays), and one plain volume at the first point
+    /// when the sound starts level.
+    static func write(_ points: [RenderVolumePoint], to input: AVMutableAudioMixInputParameters) {
+        guard let first = points.first else { return }
+        if points.count == 1 {
+            input.setVolume(first.volume, at: RenderTime.time(ticks: first.tick))
+            return
+        }
+        var levelIsSet = false
+        for index in 0..<(points.count - 1) {
+            let from = points[index]
+            let to = points[index + 1]
+            if abs(from.volume - to.volume) < 0.0005 {
+                if !levelIsSet {
+                    input.setVolume(from.volume, at: RenderTime.time(ticks: from.tick))
+                }
+            } else {
+                input.setVolumeRamp(fromStartVolume: from.volume, toEndVolume: to.volume,
+                                    timeRange: RenderTime.range(fromTicks: from.tick, toTicks: to.tick))
+            }
+            levelIsSet = true
+        }
+    }
+}
+
 /// The mutable state of one build. Lives only inside `CompositionBuilder.build`.
 fileprivate final class RenderBuildSession {
     let composition = AVMutableComposition()
@@ -443,7 +580,8 @@ fileprivate final class RenderBuildSession {
 
     // MARK: Music and voice
 
-    /// Music from 0 with `startOffset` skipped, repeated to the end when it loops, faded out over the last 1.5 s.
+    /// Music from 0 with `startOffset` skipped, repeated to the end when it loops. How loud it is comes
+    /// afterwards, from `setMusicVolume`, once it is known where she talks.
     func placeMusic(_ music: MusicTrack, totalTicks: Int64) async {
         let musicKey: CMPersistentTrackID = 5
         var found: URL?
@@ -487,23 +625,29 @@ fileprivate final class RenderBuildSession {
             return
         }
         trackEnds[musicKey] = cursor
+    }
 
+    /// How loud the music is: its own volume from the first second, quieter while she talks, and faded
+    /// out over the last 1.5 s. Does nothing when no music went into the video.
+    func setMusicVolume(_ music: MusicTrack, totalTicks: Int64, talk: RenderTalkPlan) {
+        let musicKey: CMPersistentTrackID = 5
         guard let musicInput = self.parameters(for: musicKey) else { return }
         let volume = Float(RenderMath.clamp(music.volume, 0, 1, fallback: 0.45))
-        musicInput.setVolume(volume, at: CMTime.zero)
         let fadeTicks = min(Int64(900), totalTicks)
-        if fadeTicks > 0 {
-            musicInput.setVolumeRamp(fromStartVolume: volume, toEndVolume: 0,
-                                     timeRange: RenderTime.range(fromTicks: totalTicks - fadeTicks, toTicks: totalTicks))
-        }
+        let points = RenderVolumeCurve.points(startTicks: 0, fullFrom: 0,
+                                              fullUntil: totalTicks - fadeTicks, endTicks: totalTicks,
+                                              volume: volume, talk: talk, quiet: RenderTalkPlan.musicShare)
+        RenderVolumeCurve.write(points, to: musicInput)
     }
 
     /// Voice recordings at their start. One track is enough when they do not overlap, otherwise more are used.
-    func placeVoiceOvers(_ voiceOvers: [VoiceOver], totalTicks: Int64) async {
+    /// Hands back the stretches of the video in which a recording really plays.
+    func placeVoiceOvers(_ voiceOvers: [VoiceOver], totalTicks: Int64) async -> [RenderTalkSpan] {
         let ordered = voiceOvers.sorted { first, second in
             if first.start != second.start { return first.start < second.start }
             return first.fileName < second.fileName
         }
+        var heard: [RenderTalkSpan] = []
         var voiceKeys: [CMPersistentTrackID] = []
         for voice in ordered {
             if voice.fileName.isEmpty || !voice.start.isFinite { continue }
@@ -548,11 +692,13 @@ fileprivate final class RenderBuildSession {
                 continue
             }
             trackEnds[key] = startTicks + ticks
+            heard.append(RenderTalkSpan(startTicks: startTicks, endTicks: startTicks + ticks))
             if let voiceInput = self.parameters(for: key) {
                 let volume = Float(RenderMath.clamp(voice.volume, 0, 2, fallback: 1))
                 voiceInput.setVolume(volume, at: at)
             }
         }
+        return heard
     }
 
     // MARK: Fun sounds
@@ -750,7 +896,23 @@ enum CompositionBuilder {
             throw EngineError.emptyProject
         }
 
-        // 2. Clip sound: the clip's own volume, ramped across the overlaps with its neighbours.
+        // 2. Music, voice recordings and fun sounds go into their tracks.
+        if let music = project.music {
+            await session.placeMusic(music, totalTicks: totalTicks)
+        }
+        var heardVoices: [RenderTalkSpan] = []
+        if !project.voiceOvers.isEmpty {
+            heardVoices = await session.placeVoiceOvers(project.voiceOvers, totalTicks: totalTicks)
+        }
+        if !project.soundEffects.isEmpty {
+            await session.placeSoundEffects(project.soundEffects, totalTicks: totalTicks)
+        }
+
+        // 3. How loud the clips and the music are. Where she talks (recordings less than 1 s apart count
+        //    as one stretch) both are turned down, here in the mix and nowhere else.
+        //    Clip sound: the clip's own volume, ramped across the overlaps with its neighbours. The clips
+        //    of one sound track never share time and come in time order, so its ramps do too.
+        let talk = RenderTalkPlan(voices: heardVoices, totalTicks: totalTicks)
         for (position, item) in placed.enumerated() {
             guard let key = item.audioKey, let clipInput = session.parameters(for: key) else { continue }
             var fadeInEnd = item.startTicks
@@ -772,27 +934,14 @@ enum CompositionBuilder {
                 fadeInEnd = middle
                 fadeOutStart = middle
             }
-            if fadeInEnd > item.startTicks {
-                clipInput.setVolumeRamp(fromStartVolume: 0, toEndVolume: item.volume,
-                                        timeRange: RenderTime.range(fromTicks: item.startTicks, toTicks: fadeInEnd))
-            } else {
-                clipInput.setVolume(item.volume, at: RenderTime.time(ticks: item.startTicks))
-            }
-            if fadeOutStart < item.endTicks {
-                clipInput.setVolumeRamp(fromStartVolume: item.volume, toEndVolume: 0,
-                                        timeRange: RenderTime.range(fromTicks: fadeOutStart, toTicks: item.endTicks))
-            }
+            let points = RenderVolumeCurve.points(startTicks: item.startTicks, fullFrom: fadeInEnd,
+                                                  fullUntil: fadeOutStart, endTicks: item.endTicks,
+                                                  volume: item.volume, talk: talk,
+                                                  quiet: RenderTalkPlan.clipShare)
+            RenderVolumeCurve.write(points, to: clipInput)
         }
-
-        // 3. Music, voice recordings and fun sounds.
         if let music = project.music {
-            await session.placeMusic(music, totalTicks: totalTicks)
-        }
-        if !project.voiceOvers.isEmpty {
-            await session.placeVoiceOvers(project.voiceOvers, totalTicks: totalTicks)
-        }
-        if !project.soundEffects.isEmpty {
-            await session.placeSoundEffects(project.soundEffects, totalTicks: totalTicks)
+            session.setMusicVolume(music, totalTicks: totalTicks, talk: talk)
         }
 
         // 4. Overlays, drawn once, on the main actor.

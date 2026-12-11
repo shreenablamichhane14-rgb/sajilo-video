@@ -68,6 +68,8 @@ struct TextPanel: View {
     @ObservedObject private var vm: EditorViewModel
     @FocusState private var fieldFocused: Bool
     @State private var askDelete = false
+    /// The text whose box holds the keyboard, so that leaving the box tidies up that text and no other.
+    @State private var editingID: UUID?
 
     init(vm: EditorViewModel) {
         _vm = ObservedObject(wrappedValue: vm)
@@ -75,6 +77,18 @@ struct TextPanel: View {
 
     private var texts: [TextOverlay] {
         vm.project.overlays.filter { $0.kind == .text }
+    }
+
+    /// The words a new text starts with. They only show where the text sits: tapping the box empties it.
+    private var starterText: String { T("Your text", "तपाईंको अक्षर") }
+
+    private func isStarter(_ s: String) -> Bool {
+        s == "Your text" || s == "तपाईंको अक्षर"
+    }
+
+    /// One stretch of typing in one box is one Undo step: the key names the box.
+    private func editKey(_ id: UUID) -> String {
+        "text.edit." + id.uuidString
     }
 
     private var selected: TextOverlay? {
@@ -88,6 +102,7 @@ struct TextPanel: View {
             hint: T("Write words that show on the video.", "भिडियोमा देखिने अक्षर लेख्नुहोस्।"),
             onDone: {
                 fieldFocused = false
+                finishEditing()
                 vm.closeTool()
             }
         ) {
@@ -109,6 +124,16 @@ struct TextPanel: View {
         }
         .onChange(of: vm.selectedOverlayID) { _ in
             askDelete = false
+        }
+        .onChange(of: fieldFocused) { focused in
+            if focused {
+                beginEditing()
+            } else {
+                finishEditing()
+            }
+        }
+        .onDisappear {
+            finishEditing()
         }
     }
 
@@ -285,43 +310,87 @@ struct TextPanel: View {
                 vm.project.overlays.first(where: { $0.id == id })?.text ?? ""
             },
             set: { newValue in
-                vm.updateOverlay(id, coalesce: "text.edit") { overlay in
+                vm.updateOverlay(id, coalesce: editKey(id)) { overlay in
                     overlay.text = newValue
                 }
             }
         )
     }
 
+    /// The keyboard came up. Starter words are taken out of the box so that her own words are not glued
+    /// onto them. It shares the typing key, so Undo after typing brings the text back as it was.
+    private func beginEditing() {
+        guard let overlay = selected else { return }
+        editingID = overlay.id
+        if isStarter(overlay.text) {
+            vm.updateOverlay(overlay.id, coalesce: editKey(overlay.id)) { target in
+                target.text = ""
+            }
+        }
+    }
+
+    /// The box was left. A text without words would be invisible, so it gets the starter words back.
+    /// The next change then starts a new Undo step. Safe to call more than once.
+    private func finishEditing() {
+        if let id = editingID {
+            editingID = nil
+            let current: String? = vm.project.overlays.first(where: { $0.id == id })?.text
+            if let current, current.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let words = starterText
+                vm.updateOverlay(id, coalesce: editKey(id)) { target in
+                    target.text = words
+                }
+            }
+        }
+        vm.endCoalescing()
+    }
+
+    /// Opens on the text that is on screen right now, if there is one. Otherwise nothing is chosen and the
+    /// panel shows "Add text" and the list (a tap on a list row jumps the video to that text).
     private func chooseOnAppear() {
         guard selected == nil else { return }
-        let all = texts
         let now = vm.currentTime
         let total = vm.duration
-        if let showing = all.last(where: { $0.isVisible(at: now, total: total) }) {
+        if let showing = texts.last(where: { $0.isVisible(at: now, total: total) }) {
             vm.selectedOverlayID = showing.id
-        } else if let last = all.last {
-            vm.selectedOverlayID = last.id
         }
+    }
+
+    /// The first of bottom, middle, top where no text sits yet, so a new text never lands on another one.
+    private func freeHeight() -> Double {
+        let taken: [Double] = texts.map { $0.y }
+        let heights: [Double] = [0.84, 0.5, 0.14]
+        for height in heights {
+            if !taken.contains(where: { abs($0 - height) < 0.05 }) {
+                return height
+            }
+        }
+        return 0.84
     }
 
     private func addText() {
         fieldFocused = false
-        let overlay = TextOverlay(kind: .text, text: T("Your text", "तपाईंको अक्षर"), style: .plain,
-                                  size: 0.07, x: 0.5, y: 0.84, start: 0, duration: nil)
+        finishEditing()
+        // A second press while the new text still holds its starter words would lay a twin on top of it.
+        if let current = selected, isStarter(current.text) { return }
+        let overlay = TextOverlay(kind: .text, text: starterText, style: .plain,
+                                  size: 0.07, x: 0.5, y: freeHeight(), start: 0, duration: nil)
         vm.addOverlay(overlay)
         vm.selectedOverlayID = overlay.id
     }
 
     private func choose(_ item: TextOverlay) {
         fieldFocused = false
+        finishEditing()
         vm.selectedOverlayID = item.id
         if !item.isVisible(at: vm.currentTime, total: vm.duration) {
             vm.seek(to: item.start + 0.05)
         }
     }
 
+    /// No key: "Erase" is always its own Undo step.
     private func eraseText(_ id: UUID) {
-        vm.updateOverlay(id, coalesce: "text.edit") { overlay in
+        vm.updateOverlay(id) { overlay in
             overlay.text = ""
         }
     }
@@ -351,6 +420,8 @@ struct TextPanel: View {
 
     private func deleteText(_ id: UUID) {
         fieldFocused = false
+        editingID = nil
+        vm.endCoalescing()
         askDelete = false
         vm.deleteOverlay(id)
     }

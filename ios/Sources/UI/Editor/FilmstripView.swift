@@ -2,7 +2,8 @@ import SwiftUI
 import UIKit
 
 /// The row of clip cards under the preview. The clip under the playhead has an orange border and the
-/// row keeps it in view. Tapping a card moves the playhead to that clip. The last card adds more.
+/// row keeps it in view. Tapping a card moves the playhead to that clip. "Add" stands at the right
+/// end, outside the row that scrolls, so it is on screen however many clips there are.
 struct FilmstripView: View {
     @ObservedObject var vm: EditorViewModel
     let onAdd: () -> Void
@@ -13,30 +14,33 @@ struct FilmstripView: View {
     }
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
-                    ForEach(vm.project.clips) { clip in
-                        card(for: clip)
-                            .id(clip.id)
+        HStack(spacing: 6) {
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(vm.project.clips) { clip in
+                            card(for: clip)
+                                .id(clip.id)
+                        }
                     }
-                    addCard
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-            }
-            .onChange(of: vm.currentClipID) { newID in
-                guard let target = newID else { return }
-                withAnimation(.easeInOut(duration: 0.25)) {
-                    proxy.scrollTo(target, anchor: .center)
+                .onChange(of: vm.currentClipID) { newID in
+                    guard let target = newID else { return }
+                    withAnimation(.easeInOut(duration: 0.25)) {
+                        proxy.scrollTo(target, anchor: .center)
+                    }
+                }
+                .onAppear {
+                    if let target = vm.currentClipID {
+                        proxy.scrollTo(target, anchor: .center)
+                    }
                 }
             }
-            .onAppear {
-                if let target = vm.currentClipID {
-                    proxy.scrollTo(target, anchor: .center)
-                }
-            }
+            addCard
         }
+        .padding(.trailing, 8)
     }
 
     private func card(for clip: Clip) -> some View {
@@ -65,7 +69,7 @@ struct FilmstripView: View {
             }
             .foregroundColor(Theme.accent)
             .padding(.horizontal, 4)
-            .frame(width: 92, height: FilmstripCard.height)
+            .frame(width: 84, height: FilmstripCard.height)
             .background(Theme.cardHi)
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }

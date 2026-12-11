@@ -97,8 +97,10 @@ struct TrimPanel: View {
 // MARK: - Photo
 
 private struct TrimPanelPhotoPart: View {
-    let vm: EditorViewModel
+    @ObservedObject var vm: EditorViewModel
     let clip: Clip
+    /// True after "Use for all photos", until another photo or another length is chosen.
+    @State private var saidAll = false
 
     init(vm: EditorViewModel, clip: Clip) {
         self.vm = vm
@@ -107,7 +109,25 @@ private struct TrimPanelPhotoPart: View {
 
     private let choices: [Int] = [2, 3, 4, 5, 8]
 
+    private var photoCount: Int {
+        vm.project.clips.filter { $0.kind == .photo }.count
+    }
+
     var body: some View {
+        // As tall as its rows where they fit. On a small screen the same rows can be pushed up.
+        ViewThatFits(in: .vertical) {
+            rows
+            ScrollView(.vertical) {
+                rows
+                    .padding(.bottom, 4)
+            }
+        }
+        .onChange(of: clip.id) { _ in
+            saidAll = false
+        }
+    }
+
+    private var rows: some View {
         VStack(alignment: .leading, spacing: 12) {
             ClipPanelNote(T("How long should this photo stay?", "यो फोटो कति बेर देखियोस्?"), color: Theme.text)
             HStack(spacing: 8) {
@@ -119,13 +139,37 @@ private struct TrimPanelPhotoPart: View {
                     }
                 }
             }
-            ClipPanelNote(T("Stays for: ", "देखिने समय: ") + TimeText.seconds(clip.playDuration))
+            if photoCount > 1 {
+                BigButton(T("Use for all photos", "सबै फोटोमा यही समय राख्नुहोस्"), icon: "square.on.square",
+                          kind: .secondary, id: "photo.seconds.all") {
+                    useForAll()
+                }
+            }
+            if saidAll {
+                ClipPanelNote(T("All photos now stay this long.", "अब सबै फोटो यति नै बेर देखिन्छन्।"),
+                              color: Theme.good)
+            } else {
+                ClipPanelNote(T("Stays for: ", "देखिने समय: ") + TimeText.seconds(clip.playDuration))
+            }
         }
     }
 
     private func choose(_ seconds: Int) {
+        saidAll = false
         vm.updateClip(clip.id) { $0.photoDuration = Double(seconds) }
         vm.selectClip(clip.id)
+    }
+
+    /// Every photo of the video gets the seconds of this one. One change, so one Undo takes it back.
+    private func useForAll() {
+        let seconds: Double = clip.photoDuration
+        vm.updateAllClips { item in
+            if item.kind == .photo {
+                item.photoDuration = seconds
+            }
+        }
+        vm.selectClip(clip.id)
+        saidAll = true
     }
 }
 
@@ -157,40 +201,59 @@ private struct TrimPanelVideoPart: View {
     private var minSpan: Double { min(max(Clip.minPlayDuration * clip.speed, 0.3), length) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 6) {
             GeometryReader { geo in
                 stripBody(width: geo.size.width)
             }
             .frame(height: stripHeight)
 
-            ScrollView(.vertical) {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(T("New length: ", "नयाँ लम्बाइ: ") + TimeText.seconds(max(end - start, 0) / max(clip.speed, 0.1)))
-                        .font(Theme.bodyFont.monospacedDigit())
+            // The new length and the button that plays exactly the kept part, always in view.
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(T("New length", "नयाँ लम्बाइ"))
+                        .font(Theme.smallFont)
+                        .foregroundColor(Theme.textDim)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    Text(TimeText.seconds(max(end - start, 0) / max(clip.speed, 0.1)))
+                        .font(Theme.headFont.monospacedDigit())
                         .foregroundColor(Theme.accent)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
-                    endRow(title: T("Start", "सुरु"), value: start,
-                           minusID: "trim.start.minus", plusID: "trim.start.plus",
-                           minus: { commitStart(start - nudge) },
-                           plus: { commitStart(start + nudge) })
-                    endRow(title: T("End", "अन्त्य"), value: end,
-                           minusID: "trim.end.minus", plusID: "trim.end.plus",
-                           minus: { commitEnd(end - nudge) },
-                           plus: { commitEnd(end + nudge) })
-                    BigButton(T("Play this part", "यो भाग हेर्नुहोस्"), icon: "play.fill", kind: .secondary, id: "trim.play") {
-                        playPart()
-                    }
                 }
-                .padding(.bottom, 4)
+                .layoutPriority(1)
+                BigButton(T("Play this part", "यो भाग हेर्नुहोस्"), icon: "play.fill", kind: .secondary, id: "trim.play") {
+                    playPart()
+                }
             }
-            .frame(maxHeight: 170)
+
+            // Start and End side by side, so both stay in view under the row above.
+            ViewThatFits(in: .vertical) {
+                endsRow
+                ScrollView(.vertical) {
+                    endsRow
+                        .padding(.bottom, 4)
+                }
+            }
         }
         .task(id: clip.id) {
             let pictures = await Thumbnailer.strip(for: clip, mediaFolder: vm.mediaFolder, count: 8, maxPixel: 160)
             if !Task.isCancelled {
                 stills = pictures
             }
+        }
+    }
+
+    private var endsRow: some View {
+        HStack(alignment: .top, spacing: 10) {
+            endGroup(title: T("Start", "सुरु"), value: start,
+                     minusID: "trim.start.minus", plusID: "trim.start.plus",
+                     minus: { commitStart(start - nudge) },
+                     plus: { commitStart(start + nudge) })
+            endGroup(title: T("End", "अन्त्य"), value: end,
+                     minusID: "trim.end.minus", plusID: "trim.end.plus",
+                     minus: { commitEnd(end - nudge) },
+                     plus: { commitEnd(end + nudge) })
         }
     }
 
@@ -315,18 +378,21 @@ private struct TrimPanelVideoPart: View {
 
     // MARK: The rows
 
-    private func endRow(title: String, value: Double, minusID: String, plusID: String,
-                        minus: @escaping () -> Void, plus: @escaping () -> Void) -> some View {
-        HStack(spacing: 12) {
+    /// One end of the kept part: "End: 0:07.5" with its minus and plus button under it.
+    private func endGroup(title: String, value: Double, minusID: String, plusID: String,
+                          minus: @escaping () -> Void, plus: @escaping () -> Void) -> some View {
+        VStack(spacing: 2) {
             Text(title + ": " + stamp(value))
                 .font(Theme.bodyFont.monospacedDigit())
                 .foregroundColor(Theme.text)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
-            Spacer(minLength: 8)
-            RoundIconButton(icon: "minus", label: title + " " + T("earlier", "अगाडि"), size: 60, id: minusID, action: minus)
-            RoundIconButton(icon: "plus", label: title + " " + T("later", "पछाडि"), size: 60, id: plusID, action: plus)
+            HStack(spacing: 12) {
+                RoundIconButton(icon: "minus", label: title + " " + T("earlier", "अगाडि"), size: 60, id: minusID, action: minus)
+                RoundIconButton(icon: "plus", label: title + " " + T("later", "पछाडि"), size: 60, id: plusID, action: plus)
+            }
         }
+        .frame(maxWidth: .infinity)
     }
 
     /// 2.5 -> "0:02.5"

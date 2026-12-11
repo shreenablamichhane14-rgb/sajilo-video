@@ -1,10 +1,14 @@
 import SwiftUI
 import UIKit
 import Combine
+import CryptoKit
 
 // Saving the finished video with one tap. The screen starts making the video in the best quality as
 // soon as it appears, puts it into Photos, then says where it is and offers to show it or send it.
 // One full-screen view. Nothing here changes the project.
+//
+// A video that is already in her gallery is not made or added a second time: pressing "Save video"
+// again on an unchanged video goes straight to the finished page, where Share is.
 
 private enum ExportStep {
     case working, done, failed
@@ -28,10 +32,26 @@ private enum ExportOutcome {
     case failed(message: String, detail: String)
 }
 
+/// A video that went into Photos while the app was open: the project as it was, the file, the length.
+private struct ExportMemory {
+    let project: Project
+    let url: URL
+    let seconds: Double
+}
+
 @MainActor
 struct ExportFlowView: View {
     @ObservedObject var vm: EditorViewModel
+    /// Back to the editor: Cancel, and Back on the page that says it did not work.
     private let onClose: () -> Void
+    /// "Finished" on the saved page: she is done with this video.
+    private let onFinished: () -> Void
+
+    /// The videos saved to Photos since the app was opened, by project.
+    private static var savedThisSitting: [UUID: ExportMemory] = [:]
+    /// UserDefaults: for each project a fingerprint of the video that is in Photos, so that the next
+    /// day the same video is not added to her gallery a second time.
+    private static let recordKey = "export.savedVideos"
 
     @State private var step: ExportStep = .working
     /// What is being made now or was made last: the video itself (.high) or the smaller copy (.small).
@@ -61,10 +81,13 @@ struct ExportFlowView: View {
     @State private var photosAppDidNotOpen = false
     @State private var failText = ""
     @State private var failDetail = ""
+    /// The project as it was when the video itself was made, for remembering it once it is in Photos.
+    @State private var exportedProject: Project?
 
-    init(vm: EditorViewModel, onClose: @escaping () -> Void) {
+    init(vm: EditorViewModel, onClose: @escaping () -> Void, onFinished: @escaping () -> Void) {
         self.vm = vm
         self.onClose = onClose
+        self.onFinished = onFinished
     }
 
     var body: some View {
@@ -73,10 +96,13 @@ struct ExportFlowView: View {
             stepView
         }
         .onAppear {
-            // One tap: "Save video" in the editor was the only press. The video is made at once.
+            // One tap: "Save video" in the editor was the only press. The video is made at once,
+            // unless this very video is in her gallery already.
             if !didStart {
                 didStart = true
-                startExport(.high)
+                if !showAlreadySaved() {
+                    startExport(.high)
+                }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
@@ -153,7 +179,7 @@ struct ExportFlowView: View {
         if isStopping {
             waitLine(T("Stopping...", "रोकिँदैछ..."))
         } else if isFinishing {
-            waitLine(T("Putting it in Photos...", "फोटोमा राख्दैछु..."))
+            waitLine(T("Putting it in Photos...", "ग्यालरीमा राख्दैछु..."))
         } else {
             BigButton(T("Cancel", "रोक्नुहोस्"), icon: "xmark", kind: .secondary, id: "export.cancel") {
                 cancelExport()
@@ -184,7 +210,7 @@ struct ExportFlowView: View {
     private var doneTitle: String {
         switch photos {
         case .saved, .appOnly:
-            return T("Your video is in Photos", "तपाईंको भिडियो फोटोमा सेभ भयो")
+            return T("Your video is in Photos", "तपाईंको भिडियो ग्यालरीमा सेभ भयो")
         case .refused, .failed:
             return T("Your video is ready", "तपाईंको भिडियो तयार भयो")
         }
@@ -204,14 +230,14 @@ struct ExportFlowView: View {
                      "एपभित्र सेभ भयो। अरूलाई दिन \"पठाउनुहोस्\" थिच्नुहोस्।")
         case .refused:
             return T("I am not allowed to put it into Photos yet.",
-                     "मलाई यो भिडियो फोटोमा राख्ने अनुमति अझै छैन।")
+                     "मलाई यो भिडियो ग्यालरीमा राख्ने अनुमति अझै छैन।")
         case .failed:
             if ExportFlowView.phoneIsAlmostFull() {
                 return T("The phone is almost full, so I could not put it into Photos. Delete some old photos or videos, then press Try again.",
-                         "फोनमा ठाउँ कम भएकोले फोटोमा राख्न सकिएन। केही पुराना फोटो वा भिडियो हटाउनुहोस्, अनि \"फेरि गर्नुहोस्\" थिच्नुहोस्।")
+                         "फोनमा ठाउँ कम भएकोले ग्यालरीमा राख्न सकिएन। केही पुराना फोटो वा भिडियो हटाउनुहोस्, अनि \"फेरि गर्नुहोस्\" थिच्नुहोस्।")
             }
             return T("I could not put it into Photos. Press Try again, or press Share to send it.",
-                     "फोटोमा राख्न सकिएन। \"फेरि गर्नुहोस्\" थिच्नुहोस्, वा अरूलाई दिन \"पठाउनुहोस्\" थिच्नुहोस्।")
+                     "ग्यालरीमा राख्न सकिएन। \"फेरि गर्नुहोस्\" थिच्नुहोस्, वा अरूलाई दिन \"पठाउनुहोस्\" थिच्नुहोस्।")
         }
     }
 
@@ -227,7 +253,7 @@ struct ExportFlowView: View {
 
     private var smallCopyLine: String {
         if smallInPhotos {
-            return T("A smaller copy is in Photos too", "सानो कपी पनि फोटोमा सेभ भयो")
+            return T("A smaller copy is in Photos too", "सानो कपी पनि ग्यालरीमा सेभ भयो")
         }
         return T("A smaller copy is ready. Press Share to send it.",
                  "सानो कपी तयार भयो। पठाउन \"पठाउनुहोस्\" थिच्नुहोस्।")
@@ -295,7 +321,7 @@ struct ExportFlowView: View {
             }
             if photos == .refused || photos == .failed {
                 if isSavingAgain {
-                    waitLine(T("Putting it in Photos...", "फोटोमा राख्दैछु..."))
+                    waitLine(T("Putting it in Photos...", "ग्यालरीमा राख्दैछु..."))
                 } else {
                     BigButton(T("Try again", "फेरि गर्नुहोस्"), icon: "square.and.arrow.down", kind: saveAgainKind,
                               id: "export.saveAgain") {
@@ -305,7 +331,7 @@ struct ExportFlowView: View {
             }
             // Gone again once it could not open Photos: the line under the title then says where to look.
             if photos == .saved, !photosAppDidNotOpen, let photosApp = URL(string: "photos-redirect://") {
-                BigButton(T("See it in Photos", "फोटोमा हेर्नुहोस्"), icon: "photo.on.rectangle", kind: .good,
+                BigButton(T("See it in Photos", "ग्यालरीमा हेर्नुहोस्"), icon: "photo.on.rectangle", kind: .good,
                           id: "export.openPhotos") {
                     openPhotosApp(photosApp)
                 }
@@ -330,7 +356,7 @@ struct ExportFlowView: View {
                 .accessibilityIdentifier("export.share")
             }
             BigButton(T("Finished", "सकियो"), icon: "checkmark", kind: .secondary, id: "export.done") {
-                onClose()
+                onFinished()
             }
             if offersSmallCopy {
                 ExportQuietButton(title: T("Make a smaller copy for sending", "पठाउनका लागि सानो कपी बनाउनुहोस्"),
@@ -367,7 +393,7 @@ struct ExportFlowView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("export.failed")
                 if isExtraCopy && photos == .saved {
-                    Text(T("Your video itself is safe in Photos.", "तपाईंको भिडियो भने फोटोमा सुरक्षित छ।"))
+                    Text(T("Your video itself is safe in Photos.", "तपाईंको भिडियो भने ग्यालरीमा सुरक्षित छ।"))
                         .font(Theme.bodyFont)
                         .foregroundColor(Theme.textDim)
                         .multilineTextAlignment(.center)
@@ -415,6 +441,9 @@ struct ExportFlowView: View {
         // The smaller copy goes beside the finished video. Asking the store for a new place would
         // remove the finished video, which Share and "Try again" may still need.
         let isCopy = wanted == .small && mainURL != nil
+        // This very video is in her gallery already and only its file is gone (the phone cleared it,
+        // or another video was saved since). The file is made again for Share, with no second copy.
+        let alreadyInPhotos = wanted == .high && ExportFlowView.isInPhotosAlready(project)
         let url: URL
         if wanted == .small, let first = mainURL {
             url = ExportFlowView.smallCopyURL(beside: first)
@@ -429,7 +458,8 @@ struct ExportFlowView: View {
         step = .working
         UIApplication.shared.isIdleTimerDisabled = true
         exportTask = Task { @MainActor in
-            let outcome = await runExport(project: project, folder: folder, quality: wanted, url: url)
+            let outcome = await runExport(project: project, folder: folder, quality: wanted, url: url,
+                                          alreadyInPhotos: alreadyInPhotos)
             // Every way out passes here, so the screen may always sleep again.
             UIApplication.shared.isIdleTimerDisabled = false
             exportTask = nil
@@ -441,7 +471,12 @@ struct ExportFlowView: View {
                     // Only the extra copy was stopped. The video itself is done: back to that page.
                     step = .done
                 } else {
-                    onClose()
+                    // Say it, with "Try again" and "Back": a stray touch on the only button of the
+                    // waiting page must not look as if the video had been saved.
+                    failText = T("You pressed Cancel, so the video was not saved.",
+                                 "तपाईंले \"रोक्नुहोस्\" थिच्नुभयो, त्यसैले भिडियो सेभ भएन।")
+                    failDetail = ""
+                    step = .failed
                 }
             case .finished(let fileURL, let result, let seconds):
                 if isCopy {
@@ -451,6 +486,10 @@ struct ExportFlowView: View {
                     mainURL = fileURL
                     photos = result
                     finishedSeconds = seconds
+                    exportedProject = project
+                    if result == .saved {
+                        ExportFlowView.remember(project, url: fileURL, seconds: seconds)
+                    }
                 }
                 step = .done
                 Haptics.success()
@@ -474,7 +513,8 @@ struct ExportFlowView: View {
         task.cancel()
     }
 
-    private func runExport(project: Project, folder: URL, quality: ExportQuality, url: URL) async -> ExportOutcome {
+    private func runExport(project: Project, folder: URL, quality: ExportQuality, url: URL,
+                           alreadyInPhotos: Bool) async -> ExportOutcome {
         do {
             try await VideoExporter.export(project: project, mediaFolder: folder, quality: quality, to: url,
                                            progress: { value in
@@ -513,8 +553,92 @@ struct ExportFlowView: View {
         progress = 1
         let measured = await MediaProbe.duration(of: url)
         let seconds = measured > 0.05 ? measured : project.totalDuration
+        if alreadyInPhotos {
+            return .finished(url: url, photos: .saved, seconds: seconds)
+        }
         let result = await putIntoPhotos(url)
         return .finished(url: url, photos: result, seconds: seconds)
+    }
+
+    // MARK: A video that is in Photos already
+
+    /// The finished page at once, with no wait and no second copy in her gallery, when this very
+    /// video was saved before and its file is still on the phone. False when it has to be made.
+    private func showAlreadySaved() -> Bool {
+        let project = vm.project
+        var found: (url: URL, seconds: Double)?
+        if let kept = ExportFlowView.savedThisSitting[project.id],
+           ExportFlowView.sameVideo(kept.project, project) {
+            found = (url: kept.url, seconds: kept.seconds)
+        } else if let earlier = ExportFlowView.record(for: project.id),
+                  let mark = ExportFlowView.fingerprint(of: project), earlier.mark == mark {
+            let file = ExportFlowView.finishedFolder.appendingPathComponent(earlier.file)
+            found = (url: file, seconds: earlier.seconds)
+        }
+        guard let hit = found, FileManager.default.fileExists(atPath: hit.url.path) else { return false }
+        vm.pause()
+        quality = .high
+        mainURL = hit.url
+        finishedSeconds = hit.seconds > 0.05 ? hit.seconds : project.totalDuration
+        photos = .saved
+        exportedProject = project
+        step = .done
+        return true
+    }
+
+    /// True when exactly this video went into Photos before, in this sitting or on an earlier day.
+    private static func isInPhotosAlready(_ project: Project) -> Bool {
+        if let kept = savedThisSitting[project.id], sameVideo(kept.project, project) { return true }
+        if let earlier = ExportFlowView.record(for: project.id),
+           let mark = ExportFlowView.fingerprint(of: project) {
+            return earlier.mark == mark
+        }
+        return false
+    }
+
+    /// The same video: everything equal but the time it was last stored.
+    private static func sameVideo(_ a: Project, _ b: Project) -> Bool {
+        var first = a
+        first.modifiedAt = b.modifiedAt
+        return first == b
+    }
+
+    /// A short fingerprint of everything in the project but the time it was last stored.
+    private static func fingerprint(of project: Project) -> String? {
+        var plain = project
+        plain.modifiedAt = Date(timeIntervalSinceReferenceDate: 0)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(plain) else { return nil }
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Where ProjectStore.newExportURL puts the finished files.
+    private static var finishedFolder: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Finished", isDirectory: true)
+    }
+
+    private static func record(for id: UUID) -> (mark: String, file: String, seconds: Double)? {
+        guard let all = UserDefaults.standard.dictionary(forKey: recordKey),
+              let entry = all[id.uuidString] as? [String: Any],
+              let mark = entry["mark"] as? String,
+              let file = entry["file"] as? String else { return nil }
+        let seconds = (entry["seconds"] as? Double) ?? 0
+        return (mark: mark, file: file, seconds: seconds)
+    }
+
+    /// Call when the video itself is in Photos.
+    private static func remember(_ project: Project, url: URL, seconds: Double) {
+        savedThisSitting[project.id] = ExportMemory(project: project, url: url, seconds: seconds)
+        guard let mark = fingerprint(of: project) else { return }
+        // Videos she deleted since are dropped, so the list stays as short as "My videos".
+        let live = Set(ProjectStore.shared.projects.map { $0.id.uuidString })
+        var all: [String: Any] = (UserDefaults.standard.dictionary(forKey: recordKey) ?? [:])
+            .filter { live.contains($0.key) }
+        let entry: [String: Any] = ["mark": mark, "file": url.lastPathComponent, "seconds": seconds]
+        all[project.id.uuidString] = entry
+        UserDefaults.standard.set(all, forKey: recordKey)
     }
 
     /// Puts a finished file into Photos and says how that went.
@@ -537,6 +661,9 @@ struct ExportFlowView: View {
             stillRefused = (result == .refused)
             photos = result
             if result == .saved {
+                if let project = exportedProject {
+                    ExportFlowView.remember(project, url: url, seconds: finishedSeconds)
+                }
                 Haptics.success()
             } else {
                 Haptics.warning()

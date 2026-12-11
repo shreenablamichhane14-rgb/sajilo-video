@@ -16,6 +16,10 @@ struct AddMediaSheet: View {
     @State private var hasReported = false
     @State private var showCameraBlocked = false
     @State private var notice: String?
+    /// A second, quieter line under `notice`.
+    @State private var noticeDetail: String?
+    /// Clips that came in while others could not: they go to the editor when she presses OK.
+    @State private var pendingClips: [Clip]?
 
     init(projectID: UUID, onDone: @escaping ([Clip]) -> Void) {
         self.projectID = projectID
@@ -71,7 +75,7 @@ struct AddMediaSheet: View {
             .scrollIndicators(.hidden)
             overlays
         }
-        .interactiveDismissDisabled(isBusy)
+        .interactiveDismissDisabled(isBusy || pendingClips != nil)
         .onChange(of: pickedItems) { items in
             guard !items.isEmpty else { return }
             pickedItems = []
@@ -108,14 +112,25 @@ struct AddMediaSheet: View {
         } else if let text = notice {
             HomeMessageCard(
                 text: text,
+                detail: noticeDetail,
                 primaryTitle: T("OK", "हुन्छ"),
                 primaryIcon: "checkmark",
                 primaryID: "add.message.ok",
-                onPrimary: { notice = nil })
+                onPrimary: { closeNotice() })
         }
     }
 
     // MARK: What the buttons do
+
+    /// The OK button of a message. When clips wait behind the message, they go to the editor now.
+    private func closeNotice() {
+        notice = nil
+        noticeDetail = nil
+        if let clips = pendingClips {
+            pendingClips = nil
+            report(clips)
+        }
+    }
 
     private func cancel() {
         guard !isBusy else { return }
@@ -148,6 +163,8 @@ struct AddMediaSheet: View {
     private func importRecording(_ url: URL) {
         guard !isBusy, !hasReported else { return }
         isBusy = true
+        // Fetching and copying can take minutes: the phone must not dim and lock in the middle.
+        UIApplication.shared.isIdleTimerDisabled = true
         let started = Date()
         Task { @MainActor in
             // Like the phone's own camera: what she records is kept in her gallery too.
@@ -156,32 +173,49 @@ struct AddMediaSheet: View {
             }
             let clips = await importer.importRecording(at: url, projectID: projectID)
             await HomeImportPacing.settle(since: started)
-            finishImport(clips,
+            finishImport(clips, picked: 1,
                          failure: T("The video you recorded could not be opened. Please try once more.",
-                                    "खिचेको भिडियो खोल्न सकिएन। कृपया फेरि एकपटक प्रयास गर्नुहोस्।"))
+                                    "खिचेको भिडियो खोल्न सकिएन। कृपया फेरि एकपटक प्रयास गर्नुहोस्।"),
+                         failureDetail: nil)
         }
     }
 
     private func importPicked(_ items: [PhotosPickerItem]) {
         guard !isBusy, !hasReported else { return }
         isBusy = true
+        // Fetching and copying can take minutes: the phone must not dim and lock in the middle.
+        UIApplication.shared.isIdleTimerDisabled = true
         let started = Date()
+        let picked = items.count
         Task { @MainActor in
             let clips = await importer.importPicked(items, projectID: projectID)
             await HomeImportPacing.settle(since: started)
-            finishImport(clips,
-                         failure: T("What you chose could not be opened. Please press \"Choose from Photos\" and try again.",
-                                    "छानेका भिडियो वा फोटो खोल्न सकिएन। कृपया \"ग्यालरीबाट छान्नुहोस्\" थिचेर फेरि प्रयास गर्नुहोस्।"))
+            finishImport(clips, picked: picked,
+                         failure: HomeImportWords.nothingOpened,
+                         failureDetail: HomeImportWords.nothingOpenedHelp)
         }
     }
 
-    private func finishImport(_ clips: [Clip], failure: String) {
+    /// Hands the new clips to the editor, or says that nothing came in.
+    /// When only some of the `picked` items came in, it first says how many are missing and why.
+    private func finishImport(_ clips: [Clip], picked: Int, failure: String, failureDetail: String?) {
         isBusy = false
+        UIApplication.shared.isIdleTimerDisabled = false
         if clips.isEmpty {
             Haptics.warning()
             notice = failure
-        } else {
-            report(clips)
+            noticeDetail = failureDetail
+            return
         }
+        let missing = picked - clips.count
+        guard missing > 0 else {
+            report(clips)
+            return
+        }
+        // Some could not be fetched (usually iCloud with no internet). Say so before going back.
+        Haptics.warning()
+        pendingClips = clips
+        notice = HomeImportWords.leftOut(missing: missing, picked: picked)
+        noticeDetail = HomeImportWords.leftOutHelpInAdd(missing: missing)
     }
 }

@@ -10,6 +10,8 @@ struct EditorScreen: View {
     @State private var showAdd: Bool = false
     @State private var showExport: Bool = false
     @State private var askDelete: Bool = false
+    /// "Finished" was pressed on the saved page: when that page is gone, go to Home.
+    @State private var goHomeAfterExport: Bool = false
 
     init(project: Project) {
         _vm = StateObject(wrappedValue: EditorViewModel(project: project))
@@ -18,6 +20,14 @@ struct EditorScreen: View {
     // Heights of the fixed rows, used to work out how tall a panel may be.
     private static let topBarHeight: CGFloat = 68
     private static let transportHeight: CGFloat = 124
+    /// The film strip: a card of 76 points with 8 points of air above and below.
+    private static let stripHeight: CGFloat = 92
+    /// The film strip stays above an open clip tool only on a screen at least this tall.
+    private static let stripWithPanelMinHeight: CGFloat = 760
+    /// The tools that change one clip: with one of them open she must see which clip it is.
+    private static let clipTools: [EditorTool] = [
+        .trim, .split, .speed, .filter, .volume, .adjust, .rotate, .greenScreen, .arrange
+    ]
 
     var body: some View {
         ZStack {
@@ -31,6 +41,10 @@ struct EditorScreen: View {
             if !vm.project.startOfferDone && !vm.project.clips.isEmpty {
                 StartOfferView(vm: vm)
             }
+            // On the way to Home after "Finished": the tools must not show again while the saved page slides away.
+            if goHomeAfterExport {
+                Theme.bg.ignoresSafeArea()
+            }
         }
         .sheet(isPresented: $showAdd) {
             AddMediaSheet(projectID: vm.project.id, onDone: { clips in
@@ -38,8 +52,17 @@ struct EditorScreen: View {
                 vm.appendClips(clips)
             })
         }
-        .fullScreenCover(isPresented: $showExport) {
+        .fullScreenCover(isPresented: $showExport, onDismiss: {
+            // "Finished" means she is done with this video: Home, with the video first under "My videos".
+            if goHomeAfterExport {
+                vm.shutdown()
+                router.closeEditor()
+            }
+        }) {
             ExportFlowView(vm: vm, onClose: {
+                showExport = false
+            }, onFinished: {
+                goHomeAfterExport = true
                 showExport = false
             })
         }
@@ -95,12 +118,23 @@ struct EditorScreen: View {
     @ViewBuilder
     private func lowerPart(total: CGFloat, compact: Bool) -> some View {
         if let tool = vm.activeTool {
-            ToolPanelHost(vm: vm, tool: tool)
-                .frame(maxWidth: .infinity)
-                .frame(maxHeight: panelLimit(total: total, compact: compact), alignment: .top)
-                .clipped()
-                .background(Theme.card.ignoresSafeArea(.container, edges: .bottom))
-                .layoutPriority(1)
+            let strip = showsStrip(above: tool, total: total, compact: compact)
+            VStack(spacing: 0) {
+                // The orange border shows which clip the panel is changing, and a tap on another
+                // card moves the open panel to that clip.
+                if strip {
+                    FilmstripView(vm: vm, onAdd: {
+                        vm.pause()
+                        showAdd = true
+                    })
+                }
+                ToolPanelHost(vm: vm, tool: tool)
+                    .frame(maxWidth: .infinity)
+                    .frame(maxHeight: panelLimit(total: total, compact: compact, strip: strip), alignment: .top)
+                    .clipped()
+                    .background(Theme.card.ignoresSafeArea(.container, edges: .bottom))
+            }
+            .layoutPriority(1)
         } else {
             VStack(spacing: 0) {
                 FilmstripView(vm: vm, onAdd: {
@@ -116,11 +150,20 @@ struct EditorScreen: View {
         }
     }
 
+    /// The film strip stays above the open panel for the clip tools, when there is more than one
+    /// clip to tell apart and the screen is tall enough for strip, panel and preview together.
+    private func showsStrip(above tool: EditorTool, total: CGFloat, compact: Bool) -> Bool {
+        guard !compact, total >= EditorScreen.stripWithPanelMinHeight else { return false }
+        guard vm.project.clips.count > 1 else { return false }
+        return EditorScreen.clipTools.contains(tool)
+    }
+
     /// About half the screen, and never so much that the preview drops under its smallest height.
-    private func panelLimit(total: CGFloat, compact: Bool) -> CGFloat {
-        let fixed: CGFloat = compact
+    private func panelLimit(total: CGFloat, compact: Bool, strip: Bool) -> CGFloat {
+        var fixed: CGFloat = compact
             ? EditorScreen.topBarHeight
             : EditorScreen.topBarHeight + EditorScreen.transportHeight
+        if strip { fixed += EditorScreen.stripHeight }
         let smallestPreview: CGFloat = compact ? 80 : 150
         let room: CGFloat = total - fixed - smallestPreview
         let half: CGFloat = total * 0.5
@@ -157,6 +200,8 @@ struct EditorScreen: View {
     private var saveButton: some View {
         Button(action: {
             Haptics.tap()
+            // A voice recording that is still running is ended and kept first, so the saved video has it.
+            vm.beforeLeaving?()
             vm.pause()
             showExport = true
         }) {

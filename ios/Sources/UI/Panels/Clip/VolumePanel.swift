@@ -28,6 +28,10 @@ struct VolumePanel: View {
                 ClipPanelNote(T("There is no video here yet.", "यहाँ अहिले कुनै भिडियो छैन।"))
             }
         }
+        .onChange(of: vm.currentClipID) { _ in
+            // The green line spoke about the clip she was on.
+            saidAll = false
+        }
     }
 
     private func controls(for clip: Clip) -> some View {
@@ -35,6 +39,10 @@ struct VolumePanel: View {
         let percent = Int((clip.volume * 100).rounded())
         return ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 14) {
+                if saidAll {
+                    ClipPanelNote(T("All clips now have this loudness.", "अब सबै भिडियोको आवाज यस्तै भयो।"),
+                                  color: Theme.good)
+                }
                 StepSlider(T("Loudness", "आवाज कति"),
                            value: percentBinding(clipID: clip.id),
                            range: 0...200,
@@ -60,14 +68,9 @@ struct VolumePanel: View {
                     vm.updateAllClips { $0.volume = level }
                     saidAll = true
                 }
-                if saidAll {
-                    ClipPanelNote(T("All clips now have this loudness.", "अब सबै भिडियोको आवाज यस्तै भयो।"),
-                                  color: Theme.good)
-                }
             }
             .padding(.bottom, 4)
         }
-        .frame(maxHeight: 230)
     }
 
     private func percentBinding(clipID: UUID) -> Binding<Double> {
@@ -78,6 +81,7 @@ struct VolumePanel: View {
             },
             set: { newValue in
                 let volume = min(max(newValue, 0), 200) / 100
+                if saidAll { saidAll = false }
                 vm.updateClip(clipID, coalesce: "clip.volume") { $0.volume = volume }
             }
         )

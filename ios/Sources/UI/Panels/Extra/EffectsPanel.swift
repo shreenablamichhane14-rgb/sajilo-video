@@ -46,6 +46,8 @@ struct EffectsPanel: View {
     @State private var autoNoteIsProblem = false
     /// The placed sound whose row asks "really delete?".
     @State private var askDeleteID: UUID?
+    /// Counts up whenever "Put it here" and the lines under it should glide into view.
+    @State private var scrollTick = 0
 
     private static let columns = 3
 
@@ -76,22 +78,31 @@ struct EffectsPanel: View {
                 vm.closeTool()
             }
         ) {
-            ScrollView(.vertical) {
-                VStack(alignment: .leading, spacing: 14) {
-                    if vm.project.clips.isEmpty {
-                        ExtraPanelNote(T("There is no video here yet.", "यहाँ अहिले कुनै भिडियो छैन।"),
-                                       isProblem: true)
-                    } else if BuiltInSounds.all.isEmpty {
-                        ExtraPanelNote(T("The fun sounds are missing from this app.",
-                                         "यो एपमा रमाइला आवाज भेटिएनन्।"), isProblem: true)
-                    } else {
-                        soundGrid
-                        addSection
-                        autoSection
+            ScrollViewReader { proxy in
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        if vm.project.clips.isEmpty {
+                            ExtraPanelNote(T("There is no video here yet.", "यहाँ अहिले कुनै भिडियो छैन।"),
+                                           isProblem: true)
+                        } else if BuiltInSounds.all.isEmpty {
+                            ExtraPanelNote(T("The fun sounds are missing from this app.",
+                                             "यो एपमा रमाइला आवाज भेटिएनन्।"), isProblem: true)
+                        } else {
+                            soundGrid
+                            addSection
+                                .id("sfx.addSection")
+                            autoSection
+                        }
+                        placedSection
                     }
-                    placedSection
+                    .padding(.bottom, 12)
                 }
-                .padding(.bottom, 12)
+                .onChange(of: scrollTick) { _ in
+                    // "Put it here" sits under five rows of sounds: bring it, its line and its note into view.
+                    withAnimation {
+                        proxy.scrollTo("sfx.addSection", anchor: .bottom)
+                    }
+                }
             }
         }
         .onChange(of: vm.isPlaying) { playing in
@@ -246,6 +257,7 @@ struct EffectsPanel: View {
                         "यो आवाज बजाउन सकिएन। अर्को आवाज छान्नुहोस्।")
             addNoteIsProblem = true
         }
+        scrollTick += 1
     }
 
     private func addChosen() {
@@ -254,17 +266,22 @@ struct EffectsPanel: View {
             addNote = T("First tap a sound above, then press this button.",
                         "पहिले माथिको एउटा आवाज थिच्नुहोस्, अनि यो बटन थिच्नुहोस्।")
             addNoteIsProblem = true
+            scrollTick += 1
             return
         }
         preview.stop()
-        // A sound at the very last instant would not be heard at all.
-        let latest = max(vm.duration - 0.1, 0)
-        let start = min(max(vm.currentTime, 0), latest)
+        // The whole sound must fit before the video ends: placed later it would be cut off, and at the
+        // very end it would not be heard at all.
+        let wanted = max(vm.currentTime, 0)
+        let room = max(vm.duration - sound.duration - 0.05, 0)
+        let start = min(wanted, room)
+        let movedEarlier = start < wanted - 0.05 && sound.duration + 0.05 <= vm.duration
         let already = vm.project.soundEffects.contains(where: { $0.soundID == id && abs($0.start - start) < 0.05 })
         if already {
             Haptics.warning()
             addNote = T("This sound is already at this place.", "यो आवाज यही ठाउँमा पहिल्यै छ।")
             addNoteIsProblem = true
+            scrollTick += 1
             return
         }
         vm.addSoundEffect(SoundEffect(soundID: id, start: start, volume: currentVolume))
@@ -273,9 +290,15 @@ struct EffectsPanel: View {
         Haptics.success()
         let name = T(sound.titleEN, sound.titleNE)
         let time = TimeText.clock(start)
-        addNote = T("\(sound.symbol) \(name) is now on the video at \(time).",
-                    "\(sound.symbol) \(name) अब भिडियोको \(time) मा राखियो।")
+        if movedEarlier {
+            addNote = T("\(sound.symbol) \(name) is now on the video at \(time), a little earlier, so all of it is heard before the video ends.",
+                        "\(sound.symbol) \(name) अलि अगाडि, \(time) मा राखियो, ताकि भिडियो सकिनुअघि पूरै सुनियोस्।")
+        } else {
+            addNote = T("\(sound.symbol) \(name) is now on the video at \(time).",
+                        "\(sound.symbol) \(name) अब भिडियोको \(time) मा राखियो।")
+        }
         addNoteIsProblem = false
+        scrollTick += 1
     }
 
     private func addAutomatic() {

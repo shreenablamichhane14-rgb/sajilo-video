@@ -124,6 +124,9 @@ struct GreenScreenPanel: View {
     /// What happened when the colour was looked for. Shown at the top.
     @State private var note: String?
     @State private var noteIsProblem = false
+    /// True after "Take the background away" found no plain colour. Nothing was changed then, and a second
+    /// button offers to take green away all the same.
+    @State private var notFound = false
     /// Shown under the "Choose a photo or video" button when her choice could not be used.
     @State private var pickProblem: String?
 
@@ -180,6 +183,7 @@ struct GreenScreenPanel: View {
         .onChange(of: vm.currentClipID) { _ in
             note = nil
             pickProblem = nil
+            notFound = false
         }
     }
 
@@ -198,6 +202,12 @@ struct GreenScreenPanel: View {
         ExtraPanelHugeButton(T("Take the background away", "पछाडिको रङ हटाउनुहोस्"),
                              icon: "person.crop.rectangle.fill", id: "green.on") {
             findColour(for: clip, firstTime: true)
+        }
+        if notFound {
+            // For a real green cloth that is lit unevenly, so that the search does not see one colour.
+            BigButton(T("Take green away anyway", "तैपनि हरियो हटाउनुहोस्"), kind: .secondary, id: "green.force") {
+                forceGreen(clipID: clip.id)
+            }
         }
     }
 
@@ -325,12 +335,24 @@ struct GreenScreenPanel: View {
         isFinding = true
         note = nil
         pickProblem = nil
+        notFound = false
         let folder = vm.mediaFolder
         let clipID = clip.id
         let moment = vm.layout.sourceTime(at: vm.currentTime, clip: clip)
         Task { @MainActor in
             let found = await GreenScreenPanel.findHue(for: clip, mediaFolder: folder, sourceTime: moment)
             isFinding = false
+            if found == nil && firstTime {
+                // An ordinary video: taking green away would turn leaves, grass and clothes black.
+                // So nothing is changed, and the panel says so.
+                guard vm.currentClipID == clipID else { return }
+                note = T("I could not find a plain green or blue background in this picture, so I changed nothing.",
+                         "यसमा एउटै हरियो वा नीलो रङको पछाडिको भाग भेटिएन, त्यसैले मैले केही फेरिनँ।")
+                noteIsProblem = true
+                notFound = true
+                Haptics.warning()
+                return
+            }
             let hue = found ?? ChromaKey.greenHue
             vm.updateClip(clipID) { target in
                 var key = target.chroma ?? ChromaKey()
@@ -363,6 +385,18 @@ struct GreenScreenPanel: View {
             ChromaKeyRenderer.detectHue(in: image)
         }.value
         return hue
+    }
+
+    /// Switches the green screen on with plain green although the search found no plain colour.
+    private func forceGreen(clipID: UUID) {
+        notFound = false
+        pickProblem = nil
+        vm.updateClip(clipID) { clip in
+            clip.chroma = ChromaKey(hue: ChromaKey.greenHue)
+        }
+        note = T("I took green away. If it does not look right, press Undo at the top.",
+                 "हरियो रङ हटाइयो। राम्रो देखिएन भने माथिको \"फिर्ता\" थिच्नुहोस्।")
+        noteIsProblem = false
     }
 
     private func setHue(_ hue: Double, clipID: UUID) {

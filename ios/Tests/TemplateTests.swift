@@ -386,6 +386,155 @@ final class TemplateTests: XCTestCase {
         }
     }
 
+    // MARK: - Music under voices
+
+    func testATuneThePhoneChoosesIsQuietUnderVoices() async {
+        var photos = Project(name: "Photos")
+        photos.clips = [photo("a.jpg"), photo("b.jpg"), photo("c.jpg")]
+
+        // A video without a sound track and a video she switched to "No sound" do not count as voices.
+        var noTrack = video("a.mp4", seconds: 5)
+        noTrack.hasAudio = false
+        var muted = video("b.mp4", seconds: 5)
+        muted.volume = 0
+        var silent = Project(name: "Silent")
+        silent.clips = [noTrack, muted, photo("c.jpg")]
+
+        XCTAssertEqual(VideoTemplate.musicLevel(0.4, for: sampleProject()), 0.15, accuracy: 0.0001)
+        XCTAssertEqual(VideoTemplate.musicLevel(0.1, for: sampleProject()), 0.1, accuracy: 0.0001)
+        XCTAssertEqual(VideoTemplate.musicLevel(0.4, for: photos), 0.4, accuracy: 0.0001)
+        XCTAssertEqual(VideoTemplate.musicLevel(0.35, for: silent), 0.35, accuracy: 0.0001)
+        XCTAssertEqual(VideoTemplate.musicLevel(0.35, for: Project(name: "Empty")), 0.35, accuracy: 0.0001)
+
+        for template in TemplateLibrary.all where template.tuneID != nil {
+            var talking = sampleProject()
+            template.apply(to: &talking)
+            XCTAssertEqual(talking.music?.volume ?? -1, min(template.musicVolume, 0.15), accuracy: 0.0001,
+                           "\(template.id): quiet under the people talking")
+
+            var quiet = photos
+            template.apply(to: &quiet)
+            XCTAssertEqual(quiet.music?.volume ?? -1, template.musicVolume, accuracy: 0.0001,
+                           "\(template.id): photos keep the loudness of the style")
+        }
+
+        // "Just make it nice" follows the same rule.
+        let photoSource = photos
+        let made = await AutoDirector.makeBeautiful(photoSource, template: nil, mediaFolder: emptyFolder())
+        XCTAssertEqual(made.music?.builtInID, VideoTemplate.plainTuneID)
+        XCTAssertEqual(made.music?.volume ?? -1, VideoTemplate.plainMusicVolume, accuracy: 0.0001)
+    }
+
+    // MARK: - Closing words after a change of length
+
+    /// The closing words of a style: put there by the style, not at the beginning.
+    private func closingWords(of project: Project) -> TextOverlay? {
+        project.overlays.first(where: { $0.fromTemplate && $0.kind == OverlayKind.text && $0.start > 0.01 })
+    }
+
+    func testClosingWordsFollowTheEndOfTheVideo() throws {
+        let template = try style("birthday")
+        // Her own text happens to last as long as closing words do. It must never be moved.
+        let own = TextOverlay(text: "Mine", start: 2, duration: VideoTemplate.closingSeconds)
+        var project = sampleProject()
+        project.overlays = [own]
+        template.apply(to: &project)
+
+        let styledTotal = project.layout.total
+        XCTAssertGreaterThanOrEqual(styledTotal, VideoTemplate.shortVideoSeconds)
+        let placed = try XCTUnwrap(closingWords(of: project))
+        XCTAssertEqual(placed.start, styledTotal - VideoTemplate.closingSeconds, accuracy: 0.001)
+
+        // Straight after a style there is nothing to move.
+        var untouched = project
+        VideoTemplate.retimeClosingWords(in: &untouched)
+        XCTAssertEqual(untouched, project)
+
+        // She shortens the first clip by two seconds.
+        let everythingElse = project.overlays.filter { $0.id != placed.id }
+        project.clips[0].trimEnd -= 2
+        VideoTemplate.retimeClosingWords(in: &project)
+        let shorter = project.layout.total
+        XCTAssertEqual(shorter, styledTotal - 2, accuracy: 0.001)
+        XCTAssertGreaterThanOrEqual(shorter, VideoTemplate.shortVideoSeconds)
+        let afterShortening = try XCTUnwrap(project.overlays.first(where: { $0.id == placed.id }))
+        XCTAssertEqual(afterShortening.start, shorter - VideoTemplate.closingSeconds, accuracy: 0.001)
+        XCTAssertEqual(afterShortening.end(total: shorter), shorter, accuracy: 0.001)
+        XCTAssertEqual(afterShortening.duration ?? -1, VideoTemplate.closingSeconds, accuracy: 0.0001)
+        XCTAssertTrue(afterShortening.isVisible(at: shorter - 1, total: shorter))
+        // The opening words, the stickers and her own text are where they were.
+        XCTAssertEqual(project.overlays.filter { $0.id != placed.id }, everythingElse)
+        // The same style once more finds everything in its place.
+        var again = project
+        template.apply(to: &again)
+        XCTAssertEqual(again, project)
+
+        // She adds two photos at the end.
+        project.clips.append(photo("d.jpg"))
+        project.clips.append(photo("e.jpg"))
+        VideoTemplate.retimeClosingWords(in: &project)
+        let longer = project.layout.total
+        XCTAssertGreaterThan(longer, shorter + 4)
+        let afterAdding = try XCTUnwrap(project.overlays.first(where: { $0.id == placed.id }))
+        XCTAssertEqual(afterAdding.start, longer - VideoTemplate.closingSeconds, accuracy: 0.001)
+        XCTAssertEqual(project.overlays.filter { $0.id != placed.id }, everythingElse)
+    }
+
+    func testClosingWordsWaitWhileTheVideoIsTooShort() throws {
+        let template = try style("birthday")
+        var project = sampleProject()
+        template.apply(to: &project)
+        let placed = try XCTUnwrap(closingWords(of: project))
+        let opening = try XCTUnwrap(project.overlays.first(where: { $0.fromTemplate && $0.kind == OverlayKind.text
+                                                                    && $0.start <= 0.01 }))
+
+        // Only the short second clip is left: too short for closing words, as when a style is put on.
+        let kept = project.clips[1]
+        project.clips = [kept]
+        VideoTemplate.retimeClosingWords(in: &project)
+        let short = project.layout.total
+        XCTAssertLessThan(short, VideoTemplate.shortVideoSeconds)
+        let waiting = try XCTUnwrap(project.overlays.first(where: { $0.id == placed.id }))
+        XCTAssertGreaterThanOrEqual(waiting.start, short, "Past the end, where nothing draws them")
+        XCTAssertFalse(waiting.isVisible(at: 0, total: short))
+        XCTAssertFalse(waiting.isVisible(at: short / 2, total: short))
+        XCTAssertFalse(waiting.isVisible(at: short, total: short))
+        XCTAssertEqual(project.overlays.first(where: { $0.id == opening.id }), opening)
+
+        // The video grows again: the words are back on its last seconds.
+        project.clips.append(video("f.mp4", seconds: 9))
+        VideoTemplate.retimeClosingWords(in: &project)
+        let grown = project.layout.total
+        XCTAssertGreaterThanOrEqual(grown, VideoTemplate.shortVideoSeconds)
+        let back = try XCTUnwrap(project.overlays.first(where: { $0.id == placed.id }))
+        XCTAssertEqual(back.start, grown - VideoTemplate.closingSeconds, accuracy: 0.001)
+        XCTAssertTrue(back.isVisible(at: grown - 1, total: grown))
+    }
+
+    func testClosingWordsSheRetimedHerselfAreLeftAlone() throws {
+        let template = try style("birthday")
+        var project = sampleProject()
+        template.apply(to: &project)
+        let placed = try XCTUnwrap(closingWords(of: project))
+        let index = try XCTUnwrap(project.overlays.firstIndex(where: { $0.id == placed.id }))
+
+        // "Whole video" in the Text panel: from the beginning, until the end.
+        project.overlays[index].start = 0
+        project.overlays[index].duration = nil
+        let hers = project.overlays[index]
+        project.clips[0].trimEnd -= 2
+        VideoTemplate.retimeClosingWords(in: &project)
+        XCTAssertEqual(project.overlays[index], hers)
+
+        // A length of her own somewhere in the video.
+        project.overlays[index].start = 1.5
+        project.overlays[index].duration = 2
+        let timed = project.overlays[index]
+        project.clips.append(photo("d.jpg"))
+        VideoTemplate.retimeClosingWords(in: &project)
+        XCTAssertEqual(project.overlays[index], timed)
+    }
+
     // MARK: - Taking a style off
 
     func testTakingAStyleOffLeavesNothingOfIt() {
@@ -422,7 +571,9 @@ final class TemplateTests: XCTestCase {
         XCTAssertTrue(made.clips.allSatisfy { $0.filter == FilterKind.vivid })
         XCTAssertEqual(made.transition, TransitionStyle.dissolve)
         XCTAssertEqual(made.music?.builtInID, BuiltInMusic.all.first?.id)
-        XCTAssertEqual(made.music?.volume ?? -1, 0.35, accuracy: 0.0001)
+        // The sample has videos with sound of their own, so the tune comes in quiet.
+        XCTAssertEqual(made.music?.volume ?? -1, VideoTemplate.musicUnderVoices, accuracy: 0.0001)
+        XCTAssertEqual(VideoTemplate.musicUnderVoices, 0.15, accuracy: 0.0001)
         XCTAssertTrue(made.overlays.isEmpty)
         XCTAssertTrue(made.soundEffects.isEmpty)
         XCTAssertEqual(made.canvas, CanvasFormat.wide)
