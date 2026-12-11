@@ -1,0 +1,541 @@
+import Foundation
+import XCTest
+@testable import Sajilo
+
+/// The ready-made styles and the automatic edit. Pure logic on plain projects: no media files are needed.
+final class TemplateTests: XCTestCase {
+
+    // MARK: - Helpers
+
+    private func video(_ file: String, seconds: Double, width: Double = 1920, height: Double = 1080) -> Clip {
+        Clip(kind: .video, fileName: file, sourceDuration: seconds,
+             displayWidth: width, displayHeight: height, hasAudio: true)
+    }
+
+    private func photo(_ file: String) -> Clip {
+        Clip(kind: .photo, fileName: file, sourceDuration: 0,
+             displayWidth: 1200, displayHeight: 900, hasAudio: false)
+    }
+
+    /// A shortened video, a faster video and a photo: 12 seconds before any style, long enough for
+    /// the closing words whatever the style does to the blend and the photo.
+    private func sampleProject() -> Project {
+        var first = video("a.mp4", seconds: 8)
+        first.trimStart = 1
+        first.trimEnd = 7
+        var second = video("b.mp4", seconds: 4)
+        second.speed = 2
+        var result = Project(name: "Test")
+        result.clips = [first, second, photo("c.jpg")]
+        return result
+    }
+
+    private func style(_ id: String, file: StaticString = #filePath, line: UInt = #line) throws -> VideoTemplate {
+        try XCTUnwrap(TemplateLibrary.template(id: id), "The style \(id) is missing", file: file, line: line)
+    }
+
+    /// A folder that does not exist: every still is unreadable, so the automatic edit finds nothing to correct.
+    private func emptyFolder() -> URL {
+        FileManager.default.temporaryDirectory
+            .appendingPathComponent("sajilo-template-tests-" + UUID().uuidString, isDirectory: true)
+    }
+
+    private func assertSameClips(_ after: Project, _ before: Project, _ note: String,
+                                 file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(after.clips.count, before.clips.count, note, file: file, line: line)
+        XCTAssertEqual(after.clips.map { $0.id }, before.clips.map { $0.id }, note, file: file, line: line)
+        XCTAssertEqual(after.clips.map { $0.fileName }, before.clips.map { $0.fileName }, note, file: file, line: line)
+        XCTAssertEqual(after.clips.map { $0.trimStart }, before.clips.map { $0.trimStart }, note, file: file, line: line)
+        XCTAssertEqual(after.clips.map { $0.trimEnd }, before.clips.map { $0.trimEnd }, note, file: file, line: line)
+        XCTAssertEqual(after.clips.map { $0.speed }, before.clips.map { $0.speed }, note, file: file, line: line)
+        XCTAssertEqual(after.clips.map { $0.sourceDuration }, before.clips.map { $0.sourceDuration }, note,
+                       file: file, line: line)
+    }
+
+    // MARK: - The library
+
+    func testEveryStyleUsesTunesAndSoundsThatExist() {
+        let all = TemplateLibrary.all
+        XCTAssertGreaterThanOrEqual(all.count, 8)
+        XCTAssertEqual(Set(all.map { $0.id }).count, all.count, "Style ids must be unique")
+
+        for template in all {
+            XCTAssertFalse(template.id.isEmpty)
+            XCTAssertFalse(template.titleEN.isEmpty, template.id)
+            XCTAssertFalse(template.titleNE.isEmpty, template.id)
+            XCTAssertFalse(template.symbol.isEmpty, template.id)
+            XCTAssertFalse(template.blurbEN.isEmpty, template.id)
+            XCTAssertFalse(template.blurbNE.isEmpty, template.id)
+            if let tune = template.tuneID {
+                XCTAssertNotNil(BuiltInMusic.tune(id: tune), "\(template.id): the tune \(tune) does not exist")
+            }
+            if let sound = template.openingSoundID {
+                XCTAssertNotNil(BuiltInSounds.sound(id: sound), "\(template.id): the sound \(sound) does not exist")
+            }
+            XCTAssertLessThanOrEqual(template.stickers.count, 2, template.id)
+            XCTAssertFalse(template.stickers.contains(where: { $0.isEmpty }), template.id)
+            XCTAssertTrue(template.musicVolume >= 0 && template.musicVolume <= 1, template.id)
+            XCTAssertTrue(template.photoSeconds >= 2 && template.photoSeconds <= 8, template.id)
+            // Words come in both languages or not at all.
+            XCTAssertEqual(template.openingEN == nil, template.openingNE == nil, template.id)
+            XCTAssertEqual(template.closingEN == nil, template.closingNE == nil, template.id)
+            XCTAssertEqual(TemplateLibrary.template(id: template.id), template)
+        }
+
+        XCTAssertNil(TemplateLibrary.template(id: "no-such-style"))
+        // The smoke test taps this one, in the start question and in the styles panel.
+        XCTAssertNotNil(TemplateLibrary.template(id: "birthday"))
+    }
+
+    // MARK: - Putting a style on
+
+    func testAStylePutsItsItemsWhereTheyBelong() {
+        for template in TemplateLibrary.all {
+            var project = sampleProject()
+            template.apply(to: &project)
+            let total = project.layout.total
+            XCTAssertGreaterThanOrEqual(total, VideoTemplate.shortVideoSeconds, template.id)
+
+            XCTAssertEqual(project.templateID, template.id)
+            XCTAssertEqual(project.transition, template.transition, template.id)
+            XCTAssertTrue(project.clips.allSatisfy { $0.filter == template.filter }, template.id)
+            XCTAssertEqual(project.music?.builtInID, template.tuneID, template.id)
+            XCTAssertEqual(project.clips[2].photoDuration, template.photoSeconds, accuracy: 0.0001, template.id)
+            XCTAssertTrue(project.overlays.allSatisfy { $0.fromTemplate }, template.id)
+            XCTAssertTrue(project.soundEffects.allSatisfy { $0.fromTemplate }, template.id)
+
+            let words = project.overlays.filter { $0.kind == OverlayKind.text }
+            let stickers = project.overlays.filter { $0.kind == OverlayKind.sticker }
+            let hasOpening: Bool = template.openingEN != nil
+            let hasClosing: Bool = template.closingEN != nil
+            var expectedWords: Int = 0
+            if hasOpening { expectedWords += 1 }
+            if hasClosing { expectedWords += 1 }
+            let expectedSounds: Int = template.openingSoundID == nil ? 0 : 1
+            XCTAssertEqual(words.count, expectedWords, template.id)
+            XCTAssertEqual(stickers.count, template.stickers.count, template.id)
+            XCTAssertEqual(project.soundEffects.count, expectedSounds, template.id)
+
+            if hasOpening, let opening = words.first {
+                XCTAssertEqual(opening.start, 0, accuracy: 0.0001, template.id)
+                XCTAssertEqual(opening.duration ?? -1, VideoTemplate.openingSeconds, accuracy: 0.0001, template.id)
+                XCTAssertEqual(opening.style, template.openingStyle, template.id)
+                XCTAssertFalse(opening.text.isEmpty, template.id)
+            }
+            if hasClosing, let closing = words.last {
+                XCTAssertEqual(closing.start, total - VideoTemplate.closingSeconds, accuracy: 0.001, template.id)
+                XCTAssertEqual(closing.end(total: total), total, accuracy: 0.001, template.id)
+                XCTAssertFalse(closing.text.isEmpty, template.id)
+            }
+            for sticker in stickers {
+                XCTAssertEqual(sticker.start, 0, accuracy: 0.0001, template.id)
+                XCTAssertNil(sticker.duration, "\(template.id): a sticker stays for the whole video")
+                XCTAssertTrue(sticker.x > 0 && sticker.x < 1, template.id)
+                XCTAssertTrue(sticker.y > 0 && sticker.y < 0.3, "\(template.id): stickers sit near the top")
+            }
+            if stickers.count == 2 {
+                XCTAssertLessThan(stickers[0].x, 0.5, "\(template.id): the first sticker is on the left")
+                XCTAssertGreaterThan(stickers[1].x, 0.5, "\(template.id): the second sticker is on the right")
+            }
+            for sound in project.soundEffects {
+                XCTAssertEqual(sound.start, 0, accuracy: 0.0001, template.id)
+                XCTAssertEqual(sound.soundID, template.openingSoundID, template.id)
+            }
+        }
+    }
+
+    func testApplyingTwiceChangesNothingMore() {
+        for template in TemplateLibrary.all {
+            var once = sampleProject()
+            once.overlays = [TextOverlay(text: "Mine")]
+            once.soundEffects = [SoundEffect(soundID: "applause", start: 2)]
+            template.apply(to: &once)
+
+            var twice = once
+            template.apply(to: &twice)
+            XCTAssertEqual(twice.overlays.count, once.overlays.count, template.id)
+            XCTAssertEqual(twice.soundEffects.count, once.soundEffects.count, template.id)
+            XCTAssertEqual(twice, once, "\(template.id): the same style a second time must change nothing at all")
+
+            // Also with her own text added after the style: its place in the list stays.
+            var later = once
+            later.overlays.append(TextOverlay(text: "Added later"))
+            var again = later
+            template.apply(to: &again)
+            XCTAssertEqual(again, later, "\(template.id): the same style again must not move her later text")
+        }
+    }
+
+    func testASecondStyleReplacesTheFirst() throws {
+        let first = try style("birthday")
+        let second = try style("prayer")
+        XCTAssertNotEqual(first.filter, second.filter, "This test needs two styles with different looks")
+        XCTAssertNotEqual(first.tuneID, second.tuneID, "This test needs two styles with different tunes")
+
+        var changed = sampleProject()
+        first.apply(to: &changed)
+        let firstItems = Set(changed.overlays.map { $0.text })
+        XCTAssertFalse(firstItems.isEmpty)
+        second.apply(to: &changed)
+
+        // Exactly what the second style alone puts on the same video.
+        var alone = sampleProject()
+        second.apply(to: &alone)
+
+        XCTAssertEqual(changed.templateID, second.id)
+        XCTAssertEqual(changed.overlays.map { $0.text }, alone.overlays.map { $0.text })
+        XCTAssertEqual(changed.overlays.map { $0.start }, alone.overlays.map { $0.start })
+        XCTAssertEqual(changed.soundEffects.map { $0.soundID }, alone.soundEffects.map { $0.soundID })
+        XCTAssertEqual(changed.clips.map { $0.filter }, alone.clips.map { $0.filter })
+        XCTAssertEqual(changed.clips.map { $0.photoDuration }, alone.clips.map { $0.photoDuration })
+        XCTAssertEqual(changed.transition, alone.transition)
+        XCTAssertEqual(changed.music?.builtInID, second.tuneID)
+        XCTAssertEqual(changed.music?.volume, alone.music?.volume)
+        XCTAssertEqual(changed.layout.total, alone.layout.total, accuracy: 0.0001)
+
+        // Nothing of the first style is left.
+        XCTAssertTrue(Set(changed.overlays.map { $0.text }).isDisjoint(with: firstItems))
+        XCTAssertTrue(changed.overlays.allSatisfy { $0.fromTemplate })
+        XCTAssertTrue(changed.soundEffects.allSatisfy { $0.fromTemplate })
+    }
+
+    func testAShortVideoGetsOnlyTheOpeningWords() {
+        for template in TemplateLibrary.all {
+            var project = Project(name: "Short")
+            project.clips = [video("a.mp4", seconds: 5)]
+            template.apply(to: &project)
+            XCTAssertLessThan(project.layout.total, VideoTemplate.shortVideoSeconds, template.id)
+
+            XCTAssertTrue(project.soundEffects.isEmpty, template.id)
+            XCTAssertFalse(project.overlays.contains(where: { $0.kind == OverlayKind.sticker }), template.id)
+            let expectedOverlays: Int = template.openingEN == nil ? 0 : 1
+            XCTAssertEqual(project.overlays.count, expectedOverlays, template.id)
+            if let opening = project.overlays.first {
+                XCTAssertEqual(opening.start, 0, accuracy: 0.0001, template.id)
+                XCTAssertTrue(opening.fromTemplate, template.id)
+            }
+            // The look, the blend and the tune come all the same.
+            XCTAssertEqual(project.clips[0].filter, template.filter, template.id)
+            XCTAssertEqual(project.transition, template.transition, template.id)
+            XCTAssertEqual(project.music?.builtInID, template.tuneID, template.id)
+        }
+    }
+
+    func testAnOddStyleIsHandledCalmly() {
+        // No tune that exists, words in one language only, three stickers, a sound that does not exist.
+        let odd = VideoTemplate(id: "odd-test-style", titleEN: "Odd", titleNE: "Odd", symbol: "*",
+                                blurbEN: "Odd", blurbNE: "Odd",
+                                filter: FilterKind.none, transition: TransitionStyle.none,
+                                tuneID: "no-such-tune",
+                                openingEN: "Only English",
+                                stickers: ["a", "b", "c"],
+                                openingSoundID: "no-such-sound")
+        var project = sampleProject()
+        odd.apply(to: &project)
+
+        XCTAssertEqual(project.templateID, "odd-test-style")
+        XCTAssertNil(project.music)
+        XCTAssertTrue(project.soundEffects.isEmpty)
+        let words = project.overlays.filter { $0.kind == OverlayKind.text }
+        let stickers = project.overlays.filter { $0.kind == OverlayKind.sticker }
+        XCTAssertEqual(words.map { $0.text }, ["Only English"])
+        XCTAssertEqual(stickers.map { $0.text }, ["a", "b"])
+        XCTAssertTrue(project.clips.allSatisfy { $0.filter == FilterKind.none })
+        XCTAssertEqual(project.transition, TransitionStyle.none)
+
+        // A style the app does not know can still be taken off.
+        VideoTemplate.removeTemplate(from: &project)
+        XCTAssertNil(project.templateID)
+        XCTAssertTrue(project.overlays.isEmpty)
+    }
+
+    // MARK: - What is hers stays
+
+    func testHerOwnTextStickerAndSoundSurvive() throws {
+        let first = try style("birthday")
+        let second = try style("festival")
+        let ownText = TextOverlay(text: "Mine", style: .boxed, start: 1, duration: 2)
+        let ownSticker = TextOverlay(kind: .sticker, text: "*", size: 0.2, x: 0.5, y: 0.5)
+        let ownSound = SoundEffect(soundID: "applause", start: 2, volume: 0.5)
+
+        var project = sampleProject()
+        project.overlays = [ownText, ownSticker]
+        project.soundEffects = [ownSound]
+
+        first.apply(to: &project)
+        XCTAssertEqual(project.overlays.filter { !$0.fromTemplate }, [ownText, ownSticker])
+        XCTAssertEqual(project.soundEffects.filter { !$0.fromTemplate }, [ownSound])
+        XCTAssertTrue(project.overlays.contains(where: { $0.fromTemplate }))
+        // A new sound is as loud as the ones she already has.
+        for sound in project.soundEffects where sound.fromTemplate {
+            XCTAssertEqual(sound.volume, 0.5, accuracy: 0.0001)
+        }
+
+        second.apply(to: &project)
+        XCTAssertEqual(project.overlays.filter { !$0.fromTemplate }, [ownText, ownSticker])
+        XCTAssertEqual(project.soundEffects.filter { !$0.fromTemplate }, [ownSound])
+
+        VideoTemplate.removeTemplate(from: &project)
+        XCTAssertEqual(project.overlays, [ownText, ownSticker])
+        XCTAssertEqual(project.soundEffects, [ownSound])
+    }
+
+    func testALookSheChoseHerselfStays() throws {
+        let first = try style("birthday")
+        let second = try style("family")
+        XCTAssertNotEqual(first.filter, FilterKind.mono)
+        XCTAssertNotEqual(second.filter, FilterKind.mono)
+        XCTAssertNotEqual(first.filter, FilterKind.none)
+        XCTAssertNotEqual(second.filter, FilterKind.none)
+        XCTAssertNotEqual(first.filter, second.filter)
+
+        var project = sampleProject()
+        project.clips[0].filter = .mono
+
+        first.apply(to: &project)
+        XCTAssertEqual(project.clips[0].filter, FilterKind.mono)
+        XCTAssertEqual(project.clips[1].filter, first.filter)
+        XCTAssertEqual(project.clips[2].filter, first.filter)
+
+        second.apply(to: &project)
+        XCTAssertEqual(project.clips[0].filter, FilterKind.mono)
+        XCTAssertEqual(project.clips[1].filter, second.filter)
+        XCTAssertEqual(project.clips[2].filter, second.filter)
+
+        VideoTemplate.removeTemplate(from: &project)
+        XCTAssertEqual(project.clips[0].filter, FilterKind.mono)
+        XCTAssertEqual(project.clips[1].filter, FilterKind.none)
+        XCTAssertEqual(project.clips[2].filter, FilterKind.none)
+
+        // While a style is in use, even the plain nice look is a choice of her own.
+        let third = try style("travel")
+        XCTAssertNotEqual(second.filter, VideoTemplate.plainLook)
+        XCTAssertNotEqual(third.filter, VideoTemplate.plainLook)
+        XCTAssertNotEqual(third.filter, second.filter)
+        var styled = sampleProject()
+        second.apply(to: &styled)
+        styled.clips[0].filter = VideoTemplate.plainLook
+        third.apply(to: &styled)
+        XCTAssertEqual(styled.clips[0].filter, VideoTemplate.plainLook)
+        XCTAssertEqual(styled.clips[1].filter, third.filter)
+    }
+
+    func testHerOwnMusicStays() throws {
+        let first = try style("birthday")
+        let second = try style("prayer")
+        XCTAssertNotEqual(first.tuneID, second.tuneID)
+        XCTAssertNotNil(first.tuneID)
+        XCTAssertNotNil(second.tuneID)
+
+        // A song of her own from a file.
+        let song = MusicTrack(fileName: "song.m4a", title: "Song", volume: 0.5)
+        var withSong = sampleProject()
+        withSong.music = song
+        first.apply(to: &withSong)
+        XCTAssertEqual(withSong.music, song)
+        second.apply(to: &withSong)
+        XCTAssertEqual(withSong.music, song)
+        VideoTemplate.removeTemplate(from: &withSong)
+        XCTAssertEqual(withSong.music, song)
+
+        // A tune of the app that she picked before any style is hers too
+        // (unless it is the one the plain nice look gives by itself).
+        let tune = MusicTrack(builtInID: "raga", title: "Raga", volume: 0.6)
+        XCTAssertNotNil(BuiltInMusic.tune(id: "raga"))
+        XCTAssertNotEqual(first.tuneID, tune.builtInID)
+        XCTAssertNotEqual(second.tuneID, tune.builtInID)
+        XCTAssertNotEqual(VideoTemplate.plainTuneID, tune.builtInID)
+        var withTune = sampleProject()
+        withTune.music = tune
+        first.apply(to: &withTune)
+        XCTAssertEqual(withTune.music, tune)
+        second.apply(to: &withTune)
+        XCTAssertEqual(withTune.music, tune)
+        VideoTemplate.removeTemplate(from: &withTune)
+        XCTAssertEqual(withTune.music, tune)
+
+        // With no music of her own the tune follows the style, and leaves with it.
+        var plain = sampleProject()
+        first.apply(to: &plain)
+        XCTAssertEqual(plain.music?.builtInID, first.tuneID)
+        // She turns the style's tune down: the same style again keeps her loudness.
+        plain.music?.volume = 0.1
+        first.apply(to: &plain)
+        XCTAssertEqual(plain.music?.volume ?? -1, 0.1, accuracy: 0.0001)
+        second.apply(to: &plain)
+        XCTAssertEqual(plain.music?.builtInID, second.tuneID)
+        VideoTemplate.removeTemplate(from: &plain)
+        XCTAssertNil(plain.music)
+    }
+
+    func testClipsAreNeverRemovedReorderedOrTrimmed() {
+        let before = sampleProject()
+        for template in TemplateLibrary.all {
+            var project = before
+            template.apply(to: &project)
+            assertSameClips(project, before, template.id)
+
+            for next in TemplateLibrary.all {
+                var changed = project
+                next.apply(to: &changed)
+                assertSameClips(changed, before, template.id + " then " + next.id)
+            }
+
+            VideoTemplate.removeTemplate(from: &project)
+            assertSameClips(project, before, template.id + " taken off")
+        }
+    }
+
+    // MARK: - Taking a style off
+
+    func testTakingAStyleOffLeavesNothingOfIt() {
+        let before = sampleProject()
+        for template in TemplateLibrary.all {
+            var project = before
+            template.apply(to: &project)
+            XCTAssertEqual(project.templateID, template.id)
+
+            VideoTemplate.removeTemplate(from: &project)
+            XCTAssertNil(project.templateID, template.id)
+            XCTAssertFalse(project.overlays.contains(where: { $0.fromTemplate }), template.id)
+            XCTAssertFalse(project.soundEffects.contains(where: { $0.fromTemplate }), template.id)
+            XCTAssertEqual(project, before, "\(template.id): taking the style off must give back the video as it was")
+        }
+
+        // Taking a style off a video that has none changes nothing.
+        var untouched = before
+        VideoTemplate.removeTemplate(from: &untouched)
+        XCTAssertEqual(untouched, before)
+    }
+
+    // MARK: - The automatic edit
+
+    func testMakeBeautifulWithoutAStyle() async {
+        var start = sampleProject()
+        // An upright video in between: 4 of 16 seconds, so most of the play time is lying.
+        start.clips.insert(video("p.mov", seconds: 4, width: 1080, height: 1920), at: 1)
+        let source = start
+        let made = await AutoDirector.makeBeautiful(source, template: nil, mediaFolder: emptyFolder())
+
+        XCTAssertTrue(made.startOfferDone)
+        XCTAssertNil(made.templateID)
+        XCTAssertTrue(made.clips.allSatisfy { $0.filter == FilterKind.vivid })
+        XCTAssertEqual(made.transition, TransitionStyle.dissolve)
+        XCTAssertEqual(made.music?.builtInID, BuiltInMusic.all.first?.id)
+        XCTAssertEqual(made.music?.volume ?? -1, 0.35, accuracy: 0.0001)
+        XCTAssertTrue(made.overlays.isEmpty)
+        XCTAssertTrue(made.soundEffects.isEmpty)
+        XCTAssertEqual(made.canvas, CanvasFormat.wide)
+        XCTAssertEqual(made.background, CanvasBackground.blur)
+        // No still could be read: nothing was corrected.
+        XCTAssertFalse(made.clips.contains(where: { $0.hasAdjustments }))
+        assertSameClips(made, source, "automatic edit")
+    }
+
+    func testAStyleReplacesThePlainNiceLook() async throws {
+        let template = try style("prayer")
+        XCTAssertNotEqual(template.filter, VideoTemplate.plainLook, "This test needs a style with its own look")
+        XCTAssertNotEqual(template.tuneID, VideoTemplate.plainTuneID, "This test needs a style with its own tune")
+
+        // "Just make it nice" first, a style afterwards: the look and the tune she did not choose
+        // herself make room for the ones of the style.
+        let source = sampleProject()
+        var project = await AutoDirector.makeBeautiful(source, template: nil, mediaFolder: emptyFolder())
+        XCTAssertNil(project.templateID)
+        XCTAssertTrue(project.clips.allSatisfy { $0.filter == VideoTemplate.plainLook })
+        XCTAssertEqual(project.music?.builtInID, VideoTemplate.plainTuneID)
+
+        template.apply(to: &project)
+        XCTAssertEqual(project.templateID, template.id)
+        XCTAssertTrue(project.clips.allSatisfy { $0.filter == template.filter })
+        XCTAssertEqual(project.music?.builtInID, template.tuneID)
+        XCTAssertEqual(project.transition, template.transition)
+        assertSameClips(project, source, "a style after the automatic edit")
+    }
+
+    func testMakeBeautifulKeepsWhatIsHers() async {
+        var start = sampleProject()
+        start.clips[0].filter = .mono
+        start.clips[0].brightness = 0.3
+        start.transition = .slide
+        start.canvas = .square
+        start.background = .black
+        let song = MusicTrack(fileName: "song.m4a", title: "Song", volume: 0.5)
+        start.music = song
+        let source = start
+        let made = await AutoDirector.makeBeautiful(source, template: nil, mediaFolder: emptyFolder())
+
+        XCTAssertTrue(made.startOfferDone)
+        XCTAssertEqual(made.clips[0].filter, FilterKind.mono)
+        XCTAssertEqual(made.clips[0].brightness, 0.3, accuracy: 0.0001)
+        XCTAssertEqual(made.clips[1].filter, FilterKind.vivid)
+        XCTAssertEqual(made.transition, TransitionStyle.slide)
+        XCTAssertEqual(made.canvas, CanvasFormat.square)
+        XCTAssertEqual(made.background, CanvasBackground.black)
+        XCTAssertEqual(made.music, song)
+        assertSameClips(made, source, "automatic edit")
+    }
+
+    func testMakeBeautifulChoosesTheShapeByPlayTime() async {
+        let folder = emptyFolder()
+
+        // Mostly upright: 8 seconds upright, 3 lying.
+        var tall = Project(name: "Tall")
+        tall.clips = [video("l.mp4", seconds: 3), video("p.mov", seconds: 8, width: 1080, height: 1920)]
+        let tallSource = tall
+        let tallMade = await AutoDirector.makeBeautiful(tallSource, template: nil, mediaFolder: folder)
+        XCTAssertEqual(tallMade.canvas, CanvasFormat.vertical)
+        XCTAssertEqual(tallMade.background, CanvasBackground.blur)
+
+        // Her own quarter turn counts: both clips lie now, so they agree and the shape stays.
+        var turned = tallSource
+        turned.clips[1].rotation = 1
+        let turnedSource = turned
+        let turnedMade = await AutoDirector.makeBeautiful(turnedSource, template: nil, mediaFolder: folder)
+        XCTAssertEqual(turnedMade.canvas, CanvasFormat.original)
+
+        // All clips stand the same way: the shape stays as recorded.
+        let sameSource = sampleProject()
+        let sameMade = await AutoDirector.makeBeautiful(sameSource, template: nil, mediaFolder: folder)
+        XCTAssertEqual(sameMade.canvas, CanvasFormat.original)
+    }
+
+    func testMakeBeautifulWithAStyle() async throws {
+        let template = try style("birthday")
+        XCTAssertEqual(template.stickers.count, 2, "This test needs a style with two stickers")
+
+        // The first clip is upright, but most of the play time is lying: the video becomes wide.
+        var start = sampleProject()
+        start.clips.insert(video("p.mov", seconds: 3, width: 1080, height: 1920), at: 0)
+        let source = start
+        let made = await AutoDirector.makeBeautiful(source, template: template, mediaFolder: emptyFolder())
+
+        XCTAssertTrue(made.startOfferDone)
+        XCTAssertEqual(made.templateID, template.id)
+        XCTAssertEqual(made.canvas, CanvasFormat.wide)
+        XCTAssertEqual(made.background, CanvasBackground.blur)
+        XCTAssertEqual(made.music?.builtInID, template.tuneID)
+        XCTAssertEqual(made.transition, template.transition)
+        assertSameClips(made, source, "automatic edit with a style")
+
+        // The style sits on the finished shape exactly as if it had been put on a wide video.
+        var direct = source
+        direct.canvas = .wide
+        template.apply(to: &direct)
+        XCTAssertEqual(made.overlays.count, direct.overlays.count)
+        XCTAssertEqual(made.overlays.map { $0.text }, direct.overlays.map { $0.text })
+        XCTAssertEqual(made.overlays.map { $0.x }, direct.overlays.map { $0.x })
+        XCTAssertEqual(made.overlays.map { $0.y }, direct.overlays.map { $0.y })
+        XCTAssertEqual(made.overlays.map { $0.start }, direct.overlays.map { $0.start })
+        XCTAssertEqual(made.soundEffects.map { $0.soundID }, direct.soundEffects.map { $0.soundID })
+        XCTAssertEqual(made.overlays.filter { $0.fromTemplate }.count, made.overlays.count)
+
+        // On a wide picture the corner stickers are as far from the top as from the side.
+        let stickers = made.overlays.filter { $0.kind == OverlayKind.sticker }
+        XCTAssertEqual(stickers.count, 2)
+        if let left = stickers.first {
+            let fromTheSide = left.x * 16.0 / 9.0
+            XCTAssertEqual(fromTheSide, left.y, accuracy: 0.001)
+        }
+    }
+}

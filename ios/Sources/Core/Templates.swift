@@ -1,0 +1,452 @@
+import CoreGraphics
+import Foundation
+
+// Sajilo Video: the ready-made styles ("templates"). One tap dresses a whole video: its look, the change
+// from one clip to the next, a tune, words at the beginning and at the end, two small stickers and a sound.
+// Plain values and pure functions. No UI and no AVFoundation in here.
+//
+// How the screens use it, always inside ONE `vm.apply`, so that Undo takes it back in one step:
+//     vm.apply { project in template.apply(to: &project) }
+//     vm.apply { project in VideoTemplate.removeTemplate(from: &project) }
+
+// MARK: - One style
+
+/// A ready-made style for a whole video.
+struct VideoTemplate: Identifiable, Hashable {
+    var id: String
+    var titleEN: String
+    var titleNE: String
+    /// One emoji shown large on its tile.
+    var symbol: String
+    /// One short line under the name.
+    var blurbEN: String
+    var blurbNE: String
+    /// The look every clip gets.
+    var filter: FilterKind
+    /// The change from one clip to the next.
+    var transition: TransitionStyle
+    /// A tune of `BuiltInMusic`. nil = this style brings no music.
+    var tuneID: String?
+    /// 0 to 1.
+    var musicVolume: Double
+    /// Words shown for the first 3.5 seconds, for example "Happy Birthday!". nil = none.
+    var openingEN: String?
+    var openingNE: String?
+    /// How the opening and the closing words are drawn.
+    var openingStyle: TextStyle
+    /// Words over the last 3 seconds. nil = none.
+    var closingEN: String?
+    var closingNE: String?
+    /// Zero to two emoji shown small in the top corners for the whole video.
+    var stickers: [String]
+    /// A sound of `BuiltInSounds` played at the very beginning. nil = none.
+    var openingSoundID: String?
+    /// Seconds a photo stays on screen.
+    var photoSeconds: Double
+
+    init(id: String, titleEN: String, titleNE: String, symbol: String, blurbEN: String, blurbNE: String,
+         filter: FilterKind, transition: TransitionStyle, tuneID: String?, musicVolume: Double = 0.35,
+         openingEN: String? = nil, openingNE: String? = nil, openingStyle: TextStyle = TextStyle.plain,
+         closingEN: String? = nil, closingNE: String? = nil, stickers: [String] = [],
+         openingSoundID: String? = nil, photoSeconds: Double = 4) {
+        self.id = id
+        self.titleEN = titleEN
+        self.titleNE = titleNE
+        self.symbol = symbol
+        self.blurbEN = blurbEN
+        self.blurbNE = blurbNE
+        self.filter = filter
+        self.transition = transition
+        self.tuneID = tuneID
+        self.musicVolume = musicVolume
+        self.openingEN = openingEN
+        self.openingNE = openingNE
+        self.openingStyle = openingStyle
+        self.closingEN = closingEN
+        self.closingNE = closingNE
+        self.stickers = stickers
+        self.openingSoundID = openingSoundID
+        self.photoSeconds = photoSeconds
+    }
+}
+
+// MARK: - The styles that ship with the app
+
+/// The ready-made styles, in the order the screens show them.
+enum TemplateLibrary {
+    static let all: [VideoTemplate] = [
+        birthday, festival, family, travel, prayer, wedding, baby, food, simple
+    ]
+
+    static func template(id: String) -> VideoTemplate? {
+        return all.first { $0.id == id }
+    }
+
+    private static let birthday = VideoTemplate(
+        id: "birthday",
+        titleEN: "Birthday", titleNE: "जन्मदिन",
+        symbol: "🎂",
+        blurbEN: "Cake, balloons and a happy tune", blurbNE: "केक, बेलुन र रमाइलो धुन",
+        filter: FilterKind.vivid, transition: TransitionStyle.slide,
+        tuneID: "happy", musicVolume: 0.4,
+        openingEN: "Happy Birthday!", openingNE: "जन्मदिनको शुभकामना!",
+        openingStyle: TextStyle.yellow,
+        closingEN: "With love and blessings", closingNE: "धेरै धेरै माया र आशीर्वाद",
+        stickers: ["🎂", "🎈"],
+        openingSoundID: "tada",
+        photoSeconds: 4)
+
+    private static let festival = VideoTemplate(
+        id: "festival",
+        titleEN: "Festival", titleNE: "चाडपर्व",
+        symbol: "🪔",
+        blurbEN: "Dashain, Tihar and other festivals", blurbNE: "दशैं, तिहार र अरू चाडपर्व",
+        filter: FilterKind.vivid, transition: TransitionStyle.dissolve,
+        tuneID: "festive", musicVolume: 0.4,
+        openingEN: "Festival greetings!", openingNE: "चाडपर्वको शुभकामना!",
+        openingStyle: TextStyle.banner,
+        closingEN: "Best wishes to everyone", closingNE: "सबैलाई शुभकामना",
+        stickers: ["🪔", "🌺"],
+        openingSoundID: "sparkle",
+        photoSeconds: 4)
+
+    private static let family = VideoTemplate(
+        id: "family",
+        titleEN: "Family", titleNE: "परिवार",
+        symbol: "👪",
+        blurbEN: "Sweet memories with family", blurbNE: "परिवारसँगको मीठो सम्झना",
+        filter: FilterKind.warm, transition: TransitionStyle.dissolve,
+        tuneID: "warm", musicVolume: 0.35,
+        openingEN: "Our family", openingNE: "हाम्रो परिवार",
+        openingStyle: TextStyle.boxed,
+        closingEN: "Together, always", closingNE: "सधैं सँगै",
+        stickers: ["💖", "🏡"],
+        openingSoundID: nil,
+        photoSeconds: 5)
+
+    private static let travel = VideoTemplate(
+        id: "travel",
+        titleEN: "Trip", titleNE: "घुमघाम",
+        symbol: "🗻",
+        blurbEN: "For trips and outings", blurbNE: "घुम्न गएको बेलाको लागि",
+        filter: FilterKind.chrome, transition: TransitionStyle.slide,
+        tuneID: "happy", musicVolume: 0.35,
+        openingEN: "Our trip", openingNE: "हाम्रो घुमघाम",
+        openingStyle: TextStyle.outline,
+        closingEN: "What a lovely time!", closingNE: "कस्तो रमाइलो भयो!",
+        stickers: ["🗻", "📸"],
+        openingSoundID: "camera",
+        photoSeconds: 4)
+
+    private static let prayer = VideoTemplate(
+        id: "prayer",
+        titleEN: "Prayer", titleNE: "पूजा",
+        symbol: "🙏",
+        blurbEN: "For puja and temple visits", blurbNE: "पूजा र मन्दिर दर्शनको लागि",
+        filter: FilterKind.warm, transition: TransitionStyle.dissolve,
+        tuneID: "calm", musicVolume: 0.3,
+        openingEN: "Our puja", openingNE: "हाम्रो पूजा",
+        openingStyle: TextStyle.elegant,
+        closingEN: "May everyone be blessed", closingNE: "सबैको कल्याण होस्",
+        stickers: ["🙏", "🌼"],
+        openingSoundID: "bell",
+        photoSeconds: 5)
+
+    private static let wedding = VideoTemplate(
+        id: "wedding",
+        titleEN: "Wedding", titleNE: "बिहे",
+        symbol: "💐",
+        blurbEN: "Golden colours, sitar and tabla", blurbNE: "सुनौलो रङ, सितार र तबलाको धुन",
+        filter: FilterKind.warm, transition: TransitionStyle.dissolve,
+        tuneID: "raga", musicVolume: 0.4,
+        openingEN: "Happy wedding day!", openingNE: "बिहेको शुभकामना!",
+        openingStyle: TextStyle.banner,
+        closingEN: "Best wishes to the couple", closingNE: "नयाँ जोडीलाई शुभकामना",
+        stickers: ["💐", "💕"],
+        openingSoundID: "sparkle",
+        photoSeconds: 5)
+
+    private static let baby = VideoTemplate(
+        id: "baby",
+        titleEN: "Baby", titleNE: "नानीबाबु",
+        symbol: "👶",
+        blurbEN: "Soft light and a gentle tune", blurbNE: "नरम उज्यालो र शान्त धुन",
+        filter: FilterKind.bright, transition: TransitionStyle.dissolve,
+        tuneID: "calm", musicVolume: 0.3,
+        openingEN: "Our little joy", openingNE: "हाम्रो सानो खुशी",
+        openingStyle: TextStyle.plain,
+        closingEN: "Lots of love to you", closingNE: "तिमीलाई धेरै माया",
+        stickers: ["👶", "🍼"],
+        openingSoundID: "kiss",
+        photoSeconds: 5)
+
+    private static let food = VideoTemplate(
+        id: "food",
+        titleEN: "Food", titleNE: "खाना",
+        symbol: "🍛",
+        blurbEN: "For cooking and feasts", blurbNE: "भान्सा र भोजको भिडियो",
+        filter: FilterKind.vivid, transition: TransitionStyle.slide,
+        tuneID: "happy", musicVolume: 0.35,
+        openingEN: "Today's tasty food", openingNE: "आजको मीठो खाना",
+        openingStyle: TextStyle.yellow,
+        closingEN: "Come and eat!", closingNE: "खान आउनुहोस्!",
+        stickers: ["🍛", "😋"],
+        openingSoundID: "pop",
+        photoSeconds: 4)
+
+    private static let simple = VideoTemplate(
+        id: "simple",
+        titleEN: "Simple", titleNE: "सादा",
+        symbol: "🎬",
+        blurbEN: "No words, just calm music", blurbNE: "अक्षर छैन, शान्त धुन मात्र",
+        filter: FilterKind.vivid, transition: TransitionStyle.dissolve,
+        tuneID: "calm", musicVolume: 0.3,
+        openingEN: nil, openingNE: nil,
+        openingStyle: TextStyle.plain,
+        closingEN: nil, closingNE: nil,
+        stickers: [],
+        openingSoundID: nil,
+        photoSeconds: 4)
+}
+
+// MARK: - Putting a style on a video, and taking it off
+
+extension VideoTemplate {
+    /// Seconds the opening words stay on screen.
+    static let openingSeconds: Double = 3.5
+    /// Seconds the closing words stay, counted back from the end of the video.
+    static let closingSeconds: Double = 3.0
+    /// A video shorter than this gets the opening words only.
+    static let shortVideoSeconds: Double = 7.0
+    /// What a photo has when no style has set it (the value in `Clip.init`).
+    static let plainPhotoSeconds: Double = 4.0
+    /// Letter size of the opening and closing words, as a fraction of the picture's shorter side.
+    static let wordsSize: Double = 0.085
+    /// Size of the small corner stickers, as a fraction of the picture's shorter side.
+    static let stickerSize: Double = 0.12
+
+    /// The plain nice look: what "Just make it nice" and the Magic button give by themselves (this look
+    /// on clips that have none, and the first tune of the app at this loudness). She did not choose these
+    /// herself, so the first style that is put on such a video may replace them.
+    static let plainLook: FilterKind = FilterKind.vivid
+    static let plainMusicVolume: Double = 0.35
+    static var plainTuneID: String? {
+        return BuiltInMusic.all.first?.id
+    }
+
+    /// Puts this style on the video. Pure and repeatable: the same style a second time changes nothing.
+    /// It never removes, reorders or trims a clip, and it leaves alone what she chose herself: a look on
+    /// a clip, her own music, her own words, stickers and sounds.
+    func apply(to project: inout Project) {
+        let earlier: VideoTemplate? = VideoTemplate.inUse(by: project)
+
+        // 1. Everything an earlier style put on the video goes away first. Their places in the lists
+        //    and the loudness of the sounds are remembered, so that a second time changes nothing.
+        let earlierOverlays: [TextOverlay] = project.overlays.filter { $0.fromTemplate }
+        let earlierSounds: [SoundEffect] = project.soundEffects.filter { $0.fromTemplate }
+        let overlaySlot: Int = project.overlays.firstIndex(where: { $0.fromTemplate }) ?? project.overlays.count
+        let soundSlot: Int = project.soundEffects.firstIndex(where: { $0.fromTemplate })
+            ?? project.soundEffects.count
+        // The fun sounds panel has one loudness for all sounds: a new one is as loud as the others.
+        let loudness: Double = project.soundEffects.first?.volume ?? 0.8
+        project.overlays.removeAll(where: { $0.fromTemplate })
+        project.soundEffects.removeAll(where: { $0.fromTemplate })
+
+        project.templateID = id
+
+        // 2. The look, and how long a photo stays. A clip keeps the look she chose herself: only a clip
+        //    with no look yet, or with the look of the earlier style, gets this one. With no earlier
+        //    style the plain nice look counts as not chosen either. The same idea for photos.
+        for index in project.clips.indices {
+            let look = project.clips[index].filter
+            var lookIsFree = look == FilterKind.none
+            if let old = earlier {
+                if look == old.filter {
+                    lookIsFree = true
+                }
+            } else if look == VideoTemplate.plainLook {
+                lookIsFree = true
+            }
+            if lookIsFree {
+                project.clips[index].filter = filter
+            }
+
+            if project.clips[index].kind == ClipKind.photo {
+                let seconds = project.clips[index].photoDuration
+                var secondsAreFree = VideoTemplate.same(seconds, VideoTemplate.plainPhotoSeconds)
+                if let old = earlier, VideoTemplate.same(seconds, old.photoSeconds) {
+                    secondsAreFree = true
+                }
+                if secondsAreFree {
+                    project.clips[index].photoDuration = photoSeconds
+                }
+            }
+        }
+
+        // 3. The change from one clip to the next.
+        project.transition = transition
+
+        // 4. Music, only when she has none of her own: no music at all, or the tune of the earlier style,
+        //    or (with no earlier style) the tune of the plain nice look.
+        var musicIsHers = false
+        if let music = project.music {
+            musicIsHers = true
+            if let old = earlier {
+                if let oldTune = old.tuneID, music.builtInID == oldTune {
+                    musicIsHers = false
+                }
+            } else if let plainTune = VideoTemplate.plainTuneID, music.builtInID == plainTune {
+                musicIsHers = false
+            }
+        }
+        if !musicIsHers {
+            if let wanted = tuneID, let tune = BuiltInMusic.tune(id: wanted) {
+                // Already this tune (the same style again): left alone, so her loudness stays.
+                if project.music?.builtInID != tune.id {
+                    project.music = MusicTrack(builtInID: tune.id, title: T(tune.titleEN, tune.titleNE),
+                                               volume: musicVolume)
+                }
+            } else {
+                project.music = nil
+            }
+        }
+
+        // 5. Words, stickers and the sound. Their times come from the length of the video as it is now
+        //    (after the blend and the photo seconds above). A short video gets the opening words only.
+        let total: Double = project.layout.total
+        var freshOverlays: [TextOverlay] = []
+        var freshSounds: [SoundEffect] = []
+
+        if let opening = VideoTemplate.localWords(openingEN, openingNE) {
+            freshOverlays.append(TextOverlay(kind: OverlayKind.text, text: opening, style: openingStyle,
+                                             size: VideoTemplate.wordsSize, x: 0.5, y: 0.5,
+                                             start: 0, duration: VideoTemplate.openingSeconds,
+                                             fromTemplate: true))
+        }
+        if total >= VideoTemplate.shortVideoSeconds {
+            if let closing = VideoTemplate.localWords(closingEN, closingNE) {
+                freshOverlays.append(TextOverlay(kind: OverlayKind.text, text: closing, style: openingStyle,
+                                                 size: VideoTemplate.wordsSize, x: 0.5, y: 0.5,
+                                                 start: max(total - VideoTemplate.closingSeconds, 0),
+                                                 duration: VideoTemplate.closingSeconds,
+                                                 fromTemplate: true))
+            }
+            let places = VideoTemplate.cornerPlaces(aspect: Double(project.canvasAspect))
+            for (position, emoji) in stickers.prefix(2).enumerated() {
+                let picture = emoji.trimmingCharacters(in: .whitespacesAndNewlines)
+                if picture.isEmpty { continue }
+                let place = places[position]
+                freshOverlays.append(TextOverlay(kind: OverlayKind.sticker, text: picture, style: TextStyle.plain,
+                                                 size: VideoTemplate.stickerSize,
+                                                 x: place.x, y: place.y,
+                                                 start: 0, duration: nil,
+                                                 fromTemplate: true))
+            }
+            if let soundID = openingSoundID, BuiltInSounds.sound(id: soundID) != nil {
+                freshSounds.append(SoundEffect(soundID: soundID, start: 0, volume: loudness, fromTemplate: true))
+            }
+        }
+
+        // 6. An item that is exactly what was there before keeps its id and its place in the list.
+        //    Then the project is unchanged, and the editor records no empty Undo step.
+        var overlayPool = earlierOverlays
+        for index in freshOverlays.indices {
+            let item = freshOverlays[index]
+            if let match = overlayPool.firstIndex(where: { VideoTemplate.sameWords($0, item) }) {
+                freshOverlays[index].id = overlayPool[match].id
+                overlayPool.remove(at: match)
+            }
+        }
+        var soundPool = earlierSounds
+        for index in freshSounds.indices {
+            let item = freshSounds[index]
+            if let match = soundPool.firstIndex(where: { VideoTemplate.sameSound($0, item) }) {
+                freshSounds[index].id = soundPool[match].id
+                soundPool.remove(at: match)
+            }
+        }
+        project.overlays.insert(contentsOf: freshOverlays, at: min(overlaySlot, project.overlays.count))
+        project.soundEffects.insert(contentsOf: freshSounds, at: min(soundSlot, project.soundEffects.count))
+    }
+
+    /// Takes the style off the video: its words, stickers and sound, and also its look, its blend, its
+    /// photo seconds and its tune wherever they are still the way the style set them. What she changed
+    /// since stays. Clears `templateID`.
+    static func removeTemplate(from project: inout Project) {
+        let earlier: VideoTemplate? = VideoTemplate.inUse(by: project)
+        project.overlays.removeAll(where: { $0.fromTemplate })
+        project.soundEffects.removeAll(where: { $0.fromTemplate })
+        project.templateID = nil
+        guard let style = earlier else { return }
+
+        for index in project.clips.indices {
+            if style.filter != FilterKind.none && project.clips[index].filter == style.filter {
+                project.clips[index].filter = FilterKind.none
+            }
+            if project.clips[index].kind == ClipKind.photo
+                && VideoTemplate.same(project.clips[index].photoDuration, style.photoSeconds) {
+                project.clips[index].photoDuration = VideoTemplate.plainPhotoSeconds
+            }
+        }
+        if project.transition == style.transition {
+            project.transition = TransitionStyle.none
+        }
+        if let tune = style.tuneID, let music = project.music, music.builtInID == tune {
+            project.music = nil
+        }
+    }
+
+    // MARK: Helpers
+
+    /// The style a project uses now. nil when it uses none, or one this version of the app does not know.
+    private static func inUse(by project: Project) -> VideoTemplate? {
+        guard let wanted = project.templateID else { return nil }
+        return TemplateLibrary.template(id: wanted)
+    }
+
+    /// The words in the language of the app. When only one language is given it is used for both.
+    /// nil when there are no words.
+    private static func localWords(_ english: String?, _ nepali: String?) -> String? {
+        guard let either = english ?? nepali else { return nil }
+        let chosen = T(english ?? either, nepali ?? either)
+        let text = chosen.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
+    }
+
+    /// The middles of the two small stickers: by the top left and the top right corner, as far from the
+    /// side as from the top, whatever the shape of the picture. `aspect` is width / height.
+    private static func cornerPlaces(aspect: Double) -> [(x: Double, y: Double)] {
+        var shape: Double = 1
+        if aspect.isFinite && aspect > 0.2 && aspect < 5 {
+            shape = aspect
+        }
+        // How far the middle of a sticker is from the edges, in shorter sides of the picture.
+        let margin: Double = 0.115
+        var x: Double = margin
+        var y: Double = margin
+        if shape >= 1 {
+            x = margin / shape
+        } else {
+            y = margin * shape
+        }
+        return [(x: x, y: y), (x: 1 - x, y: y)]
+    }
+
+    private static func same(_ first: Double, _ second: Double) -> Bool {
+        return abs(first - second) < 0.001
+    }
+
+    /// True when the two are the same in everything but their id.
+    private static func sameWords(_ old: TextOverlay, _ fresh: TextOverlay) -> Bool {
+        var probe = old
+        probe.id = fresh.id
+        return probe == fresh
+    }
+
+    /// True when the two are the same in everything but their id.
+    private static func sameSound(_ old: SoundEffect, _ fresh: SoundEffect) -> Bool {
+        var probe = old
+        probe.id = fresh.id
+        return probe == fresh
+    }
+}

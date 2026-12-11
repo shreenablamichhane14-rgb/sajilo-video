@@ -12,9 +12,13 @@ on:
         description: "Run the simulator tests"
         type: boolean
         default: true
+      test_runner:
+        description: "Runner for the simulator tests (macos-latest is Apple silicon; macos-26-intel starts at once when those are short)"
+        type: string
+        default: "macos-latest"
 
 concurrency:
-  group: ios-build-${{ github.ref }}
+  group: ios-build-${{ github.ref }}-${{ inputs.test_runner }}
   cancel-in-progress: true
 
 jobs:
@@ -108,7 +112,7 @@ jobs:
     # through the app on the iOS simulator and photographs every screen.
     # Skipped for a push whose commit message contains "[build only]".
     if: ${{ (github.event_name == 'workflow_dispatch' && inputs.tests) || (github.event_name == 'push' && !contains(github.event.head_commit.message, '[build only]')) }}
-    runs-on: macos-latest
+    runs-on: ${{ inputs.test_runner || 'macos-latest' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4

@@ -58,6 +58,12 @@ enum ExportQuality: String, Codable, CaseIterable, Identifiable {
     var shortSide: CGFloat { self == .high ? 1080 : 720 }
 }
 
+/// The plain colour shown behind a green-screen clip when no photo or video was chosen for it.
+enum ChromaBackdropColor: String, Codable, CaseIterable, Identifiable {
+    case black, white, blue, pink
+    var id: String { rawValue }
+}
+
 // MARK: - Tolerant decoding
 
 extension KeyedDecodingContainer {
@@ -102,6 +108,8 @@ struct Clip: Codable, Identifiable, Equatable {
     var mirrored: Bool
     /// false: the whole picture is visible. true: the picture fills the frame and its edges are cut.
     var fill: Bool
+    /// Green screen: when set, one plain colour of this clip is see-through. nil = off.
+    var chroma: ChromaKey?
 
     static let minPlayDuration = 0.3
     static let maxPhotoDuration = 60.0
@@ -128,6 +136,7 @@ struct Clip: Codable, Identifiable, Equatable {
         self.rotation = 0
         self.mirrored = false
         self.fill = false
+        self.chroma = nil
     }
 
     init(from decoder: Decoder) throws {
@@ -153,6 +162,7 @@ struct Clip: Codable, Identifiable, Equatable {
         rotation = c.value(.rotation, 0)
         mirrored = c.value(.mirrored, false)
         fill = c.value(.fill, false)
+        chroma = try? c.decodeIfPresent(ChromaKey.self, forKey: .chroma)
     }
 
     /// Seconds this clip plays in the finished video.
@@ -175,6 +185,42 @@ struct Clip: Codable, Identifiable, Equatable {
     var isSilent: Bool { !hasAudio || volume <= 0.001 || kind == .photo }
 }
 
+// MARK: - Green screen
+
+/// Green-screen removal for one clip: one plain colour of the clip becomes see-through and a
+/// photo, a video or a plain colour shows behind it.
+struct ChromaKey: Codable, Equatable {
+    /// The colour to remove, as a hue from 0 to 1 (green is about 0.33, blue about 0.62).
+    var hue: Double
+    /// How much around that colour is removed: 0 = only the exact colour, 1 = a wide range. Start at 0.5.
+    var strength: Double
+    /// A photo or video in the media folder shown behind the clip. nil = `backdropColor`.
+    var backdropFileName: String?
+    var backdropIsVideo: Bool
+    var backdropColor: ChromaBackdropColor
+
+    static let greenHue = 0.33
+    static let blueHue = 0.62
+
+    init(hue: Double = ChromaKey.greenHue, strength: Double = 0.5, backdropFileName: String? = nil,
+         backdropIsVideo: Bool = false, backdropColor: ChromaBackdropColor = .black) {
+        self.hue = hue
+        self.strength = strength
+        self.backdropFileName = backdropFileName
+        self.backdropIsVideo = backdropIsVideo
+        self.backdropColor = backdropColor
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        hue = c.value(.hue, ChromaKey.greenHue)
+        strength = c.value(.strength, 0.5)
+        backdropFileName = try? c.decodeIfPresent(String.self, forKey: .backdropFileName)
+        backdropIsVideo = c.value(.backdropIsVideo, false)
+        backdropColor = c.value(.backdropColor, ChromaBackdropColor.black)
+    }
+}
+
 // MARK: - Text and stickers
 
 /// Words (or one emoji sticker) drawn on top of the video.
@@ -192,9 +238,12 @@ struct TextOverlay: Codable, Identifiable, Equatable {
     var start: Double
     /// How long it stays. nil = until the end of the video.
     var duration: Double?
+    /// True when a ready-made template put it there (so another template can replace it).
+    var fromTemplate: Bool
 
     init(id: UUID = UUID(), kind: OverlayKind = .text, text: String, style: TextStyle = .plain,
-         size: Double = 0.07, x: Double = 0.5, y: Double = 0.82, start: Double = 0, duration: Double? = nil) {
+         size: Double = 0.07, x: Double = 0.5, y: Double = 0.82, start: Double = 0, duration: Double? = nil,
+         fromTemplate: Bool = false) {
         self.id = id
         self.kind = kind
         self.text = text
@@ -204,6 +253,7 @@ struct TextOverlay: Codable, Identifiable, Equatable {
         self.y = y
         self.start = start
         self.duration = duration
+        self.fromTemplate = fromTemplate
     }
 
     init(from decoder: Decoder) throws {
@@ -217,6 +267,7 @@ struct TextOverlay: Codable, Identifiable, Equatable {
         y = c.value(.y, 0.82)
         start = c.value(.start, 0)
         duration = try? c.decodeIfPresent(Double.self, forKey: .duration)
+        fromTemplate = c.value(.fromTemplate, false)
     }
 
     func end(total: Double) -> Double {
@@ -291,6 +342,62 @@ struct VoiceOver: Codable, Identifiable, Equatable {
     }
 }
 
+/// A short fun sound (applause, a whoosh ...) placed at a point of the video.
+struct SoundEffect: Codable, Identifiable, Equatable {
+    var id: UUID
+    /// A sound that ships with the app (`BuiltInSounds`).
+    var soundID: String
+    /// When it plays, in seconds of the finished video.
+    var start: Double
+    /// 0 to 1.
+    var volume: Double
+    /// True when a ready-made template put it there (so another template can replace it).
+    var fromTemplate: Bool
+
+    init(id: UUID = UUID(), soundID: String, start: Double, volume: Double = 0.8, fromTemplate: Bool = false) {
+        self.id = id
+        self.soundID = soundID
+        self.start = start
+        self.volume = volume
+        self.fromTemplate = fromTemplate
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.value(.id, UUID())
+        soundID = c.value(.soundID, "")
+        start = c.value(.start, 0)
+        volume = c.value(.volume, 0.8)
+        fromTemplate = c.value(.fromTemplate, false)
+    }
+}
+
+/// A fun sound that ships inside the app.
+struct BuiltInSound: Identifiable, Hashable {
+    let id: String
+    let titleEN: String
+    let titleNE: String
+    /// One emoji shown large on its button, for example "👏".
+    let symbol: String
+    /// Resource name in the app bundle, with its extension, for example "sfx_applause.m4a".
+    let resource: String
+    let duration: Double
+    /// Who made it and under which licence. Shown on the About screen.
+    let credit: String
+}
+
+enum BuiltInSounds {
+    static var all: [BuiltInSound] { BuiltInSoundCatalog.sounds }
+
+    static func sound(id: String) -> BuiltInSound? { all.first { $0.id == id } }
+
+    static func url(forID id: String) -> URL? {
+        guard let sound = sound(id: id) else { return nil }
+        let ns = sound.resource as NSString
+        return Bundle.main.url(forResource: ns.deletingPathExtension, withExtension: ns.pathExtension)
+    }
+}
+
 /// A tune that ships inside the app.
 struct BuiltInTune: Identifiable, Hashable {
     let id: String
@@ -326,10 +433,15 @@ struct Project: Codable, Identifiable, Equatable {
     var overlays: [TextOverlay]
     var music: MusicTrack?
     var voiceOvers: [VoiceOver]
+    var soundEffects: [SoundEffect]
     var canvas: CanvasFormat
     var background: CanvasBackground
     /// The change used between clips that do not continue each other.
     var transition: TransitionStyle
+    /// The ready-made template in use (`TemplateLibrary`), nil when none.
+    var templateID: String?
+    /// False until the "What is this video for?" question was answered or skipped for this project.
+    var startOfferDone: Bool
 
     init(id: UUID = UUID(), name: String) {
         self.id = id
@@ -340,9 +452,12 @@ struct Project: Codable, Identifiable, Equatable {
         self.overlays = []
         self.music = nil
         self.voiceOvers = []
+        self.soundEffects = []
         self.canvas = .original
         self.background = .blur
         self.transition = .none
+        self.templateID = nil
+        self.startOfferDone = false
     }
 
     init(from decoder: Decoder) throws {
@@ -355,9 +470,12 @@ struct Project: Codable, Identifiable, Equatable {
         overlays = c.value(.overlays, [TextOverlay]())
         music = try? c.decodeIfPresent(MusicTrack.self, forKey: .music)
         voiceOvers = c.value(.voiceOvers, [VoiceOver]())
+        soundEffects = c.value(.soundEffects, [SoundEffect]())
         canvas = c.value(.canvas, CanvasFormat.original)
         background = c.value(.background, CanvasBackground.blur)
         transition = c.value(.transition, TransitionStyle.none)
+        templateID = try? c.decodeIfPresent(String.self, forKey: .templateID)
+        startOfferDone = c.value(.startOfferDone, true)
     }
 
     /// width / height of the finished picture.

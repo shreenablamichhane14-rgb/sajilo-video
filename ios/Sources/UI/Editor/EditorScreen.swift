@@ -1,0 +1,379 @@
+import SwiftUI
+
+/// The editor: a top bar, the preview, the play row and under it either the film strip with the
+/// tools or the open tool's panel.
+struct EditorScreen: View {
+    @StateObject private var vm: EditorViewModel
+    @EnvironmentObject private var router: AppRouter
+    @Environment(\.scenePhase) private var scenePhase
+
+    @State private var showAdd: Bool = false
+    @State private var showExport: Bool = false
+    @State private var askDelete: Bool = false
+
+    init(project: Project) {
+        _vm = StateObject(wrappedValue: EditorViewModel(project: project))
+    }
+
+    // Heights of the fixed rows, used to work out how tall a panel may be.
+    private static let topBarHeight: CGFloat = 68
+    private static let transportHeight: CGFloat = 124
+
+    var body: some View {
+        ZStack {
+            GeometryReader { geo in
+                screen(size: geo.size)
+            }
+            if askDelete {
+                deleteQuestion
+            }
+            // A new video first gets the one question that lets the phone do the work.
+            if !vm.project.startOfferDone && !vm.project.clips.isEmpty {
+                StartOfferView(vm: vm)
+            }
+        }
+        .sheet(isPresented: $showAdd) {
+            AddMediaSheet(projectID: vm.project.id, onDone: { clips in
+                showAdd = false
+                vm.appendClips(clips)
+            })
+        }
+        .fullScreenCover(isPresented: $showExport) {
+            ExportFlowView(vm: vm, onClose: {
+                showExport = false
+            })
+        }
+        .alert(T("Sorry", "माफ गर्नुहोस्"), isPresented: errorShown) {
+            Button(T("OK", "ठिक छ")) {
+                vm.errorMessage = nil
+            }
+        } message: {
+            Text(vm.errorMessage ?? "")
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .background {
+                vm.pause()
+                vm.saveNow()
+            }
+        }
+        .onChange(of: vm.project.clips.isEmpty) { empty in
+            if empty {
+                askDelete = false
+                vm.closeTool()
+            }
+        }
+    }
+
+    private var errorShown: Binding<Bool> {
+        Binding(get: { vm.errorMessage != nil },
+                set: { shown in
+                    if !shown { vm.errorMessage = nil }
+                })
+    }
+
+    // MARK: Layout
+
+    private func screen(size: CGSize) -> some View {
+        // The keyboard is open when the screen is this short: the play row makes room for the panel.
+        let compact = size.height < 470
+        return VStack(spacing: 0) {
+            topBar
+            if vm.project.clips.isEmpty {
+                emptyState
+            } else {
+                EditorPreviewArea(vm: vm)
+                    .frame(minWidth: 0, maxWidth: .infinity, minHeight: compact ? 80 : 150, maxHeight: .infinity)
+                if !compact {
+                    EditorTransport(vm: vm)
+                }
+                lowerPart(total: size.height, compact: compact)
+            }
+        }
+        .frame(width: max(size.width, 0), height: max(size.height, 0), alignment: .top)
+    }
+
+    @ViewBuilder
+    private func lowerPart(total: CGFloat, compact: Bool) -> some View {
+        if let tool = vm.activeTool {
+            ToolPanelHost(vm: vm, tool: tool)
+                .frame(maxWidth: .infinity)
+                .frame(maxHeight: panelLimit(total: total, compact: compact), alignment: .top)
+                .clipped()
+                .background(Theme.card.ignoresSafeArea(.container, edges: .bottom))
+                .layoutPriority(1)
+        } else {
+            VStack(spacing: 0) {
+                FilmstripView(vm: vm, onAdd: {
+                    vm.pause()
+                    showAdd = true
+                })
+                EditorToolbar(vm: vm, onDelete: {
+                    guard vm.currentClipID != nil else { return }
+                    vm.pause()
+                    askDelete = true
+                })
+            }
+        }
+    }
+
+    /// About half the screen, and never so much that the preview drops under its smallest height.
+    private func panelLimit(total: CGFloat, compact: Bool) -> CGFloat {
+        let fixed: CGFloat = compact
+            ? EditorScreen.topBarHeight
+            : EditorScreen.topBarHeight + EditorScreen.transportHeight
+        let smallestPreview: CGFloat = compact ? 80 : 150
+        let room: CGFloat = total - fixed - smallestPreview
+        let half: CGFloat = total * 0.5
+        let wanted: CGFloat = min(half, room, 400)
+        return max(180, wanted)
+    }
+
+    // MARK: Top bar
+
+    private var canSave: Bool {
+        !vm.project.clips.isEmpty && vm.duration > 0
+    }
+
+    private var topBar: some View {
+        HStack(spacing: 8) {
+            EditorBarButton(title: T("Home", "घर"), icon: "house.fill", enabled: true, id: "editor.back", action: {
+                vm.shutdown()
+                router.closeEditor()
+            })
+            EditorBarButton(title: T("Undo", "फिर्ता"), icon: "arrow.uturn.backward", enabled: vm.canUndo,
+                            id: "editor.undo", action: {
+                vm.undo()
+            })
+            EditorBarButton(title: T("Redo", "फेरि"), icon: "arrow.uturn.forward", enabled: vm.canRedo,
+                            id: "editor.redo", action: {
+                vm.redo()
+            })
+            saveButton
+        }
+        .padding(.horizontal, 10)
+        .frame(height: EditorScreen.topBarHeight)
+    }
+
+    private var saveButton: some View {
+        Button(action: {
+            Haptics.tap()
+            vm.pause()
+            showExport = true
+        }) {
+            HStack(spacing: 8) {
+                Image(systemName: "square.and.arrow.down")
+                    .font(.system(size: 22, weight: .bold))
+                Text(T("Save video", "भिडियो सेभ गर्नुहोस्"))
+                    .font(Theme.buttonFont)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.55)
+            }
+            .foregroundColor(Theme.onAccent)
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity)
+            .frame(height: 60)
+            .background(Theme.good)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(PressScaleStyle())
+        .disabled(!canSave)
+        .opacity(canSave ? 1 : 0.35)
+        .accessibilityIdentifier("editor.save")
+    }
+
+    // MARK: Empty project
+
+    private var emptyState: some View {
+        VStack(spacing: 18) {
+            Spacer(minLength: 8)
+            Image(systemName: "video.fill")
+                .font(.system(size: 56, weight: .bold))
+                .foregroundColor(Theme.textDim)
+            Text(T("There is nothing in this video yet.", "यो भिडियोमा अहिले केही छैन।"))
+                .font(Theme.headFont)
+                .foregroundColor(Theme.text)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(T("Press the button below to put in a video or photos.",
+                   "भिडियो वा फोटो राख्न तलको बटन थिच्नुहोस्।"))
+                .font(Theme.bodyFont)
+                .foregroundColor(Theme.textDim)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            BigButton(T("Add a video", "भिडियो थप्नुहोस्"), icon: "plus", id: "editor.addFirst") {
+                showAdd = true
+            }
+            Spacer(minLength: 8)
+        }
+        .padding(.horizontal, 24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    // MARK: Asking before a clip is deleted
+
+    private var deleteQuestion: some View {
+        ZStack {
+            Color.black.opacity(0.74)
+                .ignoresSafeArea()
+                .onTapGesture { }
+            VStack(spacing: 16) {
+                Image(systemName: "trash")
+                    .font(.system(size: 40, weight: .bold))
+                    .foregroundColor(Theme.danger)
+                Text(T("Delete this piece of the video?", "भिडियोको यो टुक्रा मेटाउने हो?"))
+                    .font(Theme.headFont)
+                    .foregroundColor(Theme.text)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(T("The Undo button at the top brings it back.", "माथिको 'फिर्ता' बटन थिचे यो फेरि आउँछ।"))
+                    .font(Theme.bodyFont)
+                    .foregroundColor(Theme.textDim)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                BigButton(T("Yes, delete", "हो, मेटाउनुहोस्"), icon: "trash", kind: .danger, id: "tool.delete.yes") {
+                    if let id = vm.currentClipID {
+                        vm.deleteClip(id)
+                    }
+                    askDelete = false
+                }
+                BigButton(T("No, keep it", "होइन, राख्नुहोस्"), icon: "xmark", kind: .secondary, id: "tool.delete.no") {
+                    askDelete = false
+                }
+            }
+            .padding(24)
+            .background(Theme.card)
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .padding(24)
+        }
+    }
+}
+
+/// A button of the top bar: an icon with its word under it.
+private struct EditorBarButton: View {
+    let title: String
+    let icon: String
+    let enabled: Bool
+    let id: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: {
+            Haptics.tap()
+            action()
+        }) {
+            VStack(spacing: 2) {
+                Image(systemName: icon)
+                    .font(.system(size: 22, weight: .bold))
+                    .frame(height: 26)
+                Text(title)
+                    .font(Theme.toolFont)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+            }
+            .foregroundColor(Theme.text)
+            .padding(.horizontal, 4)
+            .frame(width: 64, height: 60)
+            .background(Theme.cardHi)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(PressScaleStyle())
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.35)
+        .accessibilityIdentifier(id)
+    }
+}
+
+/// Play or stop, the time, and the time slider with a small step button at each end.
+private struct EditorTransport: View {
+    @ObservedObject var vm: EditorViewModel
+
+    var body: some View {
+        VStack(spacing: 4) {
+            HStack(spacing: 8) {
+                playButton
+                Spacer(minLength: 8)
+                EditorTimeLabel(clock: vm.clock, duration: vm.duration)
+            }
+            EditorScrubber(vm: vm, clock: vm.clock, duration: vm.duration)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 124)
+    }
+
+    private var playButton: some View {
+        Button(action: {
+            Haptics.tap()
+            vm.togglePlay()
+        }) {
+            HStack(spacing: 8) {
+                Image(systemName: vm.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 24, weight: .bold))
+                    .frame(width: 26)
+                Text(vm.isPlaying ? T("Stop", "रोक्नुहोस्") : T("Play", "चलाउनुहोस्"))
+                    .font(Theme.buttonFont)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+            }
+            .foregroundColor(Theme.onAccent)
+            .padding(.horizontal, 14)
+            .frame(width: 166, height: 60)
+            .background(Theme.accent)
+            .clipShape(Capsule())
+        }
+        .buttonStyle(PressScaleStyle())
+        .accessibilityIdentifier("editor.play")
+    }
+}
+
+/// "0:04 / 0:32". Its own view: it redraws many times a second while the video plays.
+private struct EditorTimeLabel: View {
+    @ObservedObject var clock: PlaybackClock
+    let duration: Double
+
+    var body: some View {
+        Text(TimeText.clock(clock.time) + " / " + TimeText.clock(duration))
+            .font(Theme.headFont.monospacedDigit())
+            .foregroundColor(Theme.text)
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+            .accessibilityIdentifier("editor.time")
+    }
+}
+
+/// The time slider. The two round buttons move half a second, for people who find dragging hard.
+private struct EditorScrubber: View {
+    let vm: EditorViewModel
+    @ObservedObject var clock: PlaybackClock
+    let duration: Double
+
+    private var position: Binding<Double> {
+        Binding(get: { clock.time },
+                set: { vm.scrub(to: $0) })
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            RoundIconButton(icon: "chevron.left", label: T("Back a little", "अलि पछाडि"), size: 52,
+                            id: "editor.scrubber.minus") {
+                vm.pause()
+                vm.seek(to: clock.time - 0.5)
+            }
+            Slider(value: position, in: 0...max(duration, 0.1), onEditingChanged: { editing in
+                if editing {
+                    vm.beginScrub()
+                } else {
+                    vm.endScrub()
+                }
+            })
+            .tint(Theme.accent)
+            .frame(minHeight: 44)
+            .accessibilityIdentifier("editor.scrubber")
+            RoundIconButton(icon: "chevron.right", label: T("Forward a little", "अलि अगाडि"), size: 52,
+                            id: "editor.scrubber.plus") {
+                vm.pause()
+                vm.seek(to: clock.time + 0.5)
+            }
+        }
+    }
+}

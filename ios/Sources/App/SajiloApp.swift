@@ -2,11 +2,84 @@ import SwiftUI
 
 @main
 struct SajiloApp: App {
+    @StateObject private var settings = AppSettings.shared
+    @StateObject private var store = ProjectStore.shared
+    @StateObject private var router = AppRouter()
+
     var body: some Scene {
         WindowGroup {
-            Text("Sajilo Video")
-                .font(.largeTitle.bold())
-                .accessibilityIdentifier("placeholder.title")
+            RootView()
+                .environmentObject(settings)
+                .environmentObject(store)
+                .environmentObject(router)
+                .preferredColorScheme(.dark)
+                .tint(Theme.accent)
         }
+    }
+}
+
+/// Which screen is showing: the home screen, or the editor for one project.
+@MainActor
+final class AppRouter: ObservableObject {
+    @Published var openProjectID: UUID?
+
+    func open(_ id: UUID) { openProjectID = id }
+    func closeEditor() { openProjectID = nil }
+}
+
+struct RootView: View {
+    @EnvironmentObject private var settings: AppSettings
+    @EnvironmentObject private var store: ProjectStore
+    @EnvironmentObject private var router: AppRouter
+
+    var body: some View {
+        ZStack {
+            Theme.bg.ignoresSafeArea()
+            if let id = router.openProjectID, let project = store.project(id: id) {
+                EditorScreen(project: project)
+                    .id(id)
+            } else {
+                HomeView()
+            }
+        }
+        // A new language redraws everything (the language switch is on the home screen only).
+        .id(settings.language)
+        .task {
+            await SampleSeeder.seedIfAsked()
+        }
+    }
+}
+
+/// For the automated smoke test: launched with `-uiTestSample YES` the app starts with exactly one
+/// project, "Sample", made of the three small test files that ship in the bundle.
+enum SampleSeeder {
+    static var isUITest: Bool { CommandLine.arguments.contains("-uiTestSample") }
+
+    @MainActor
+    static func seedIfAsked() async {
+        guard isUITest else { return }
+        let store = ProjectStore.shared
+        store.deleteAll()
+        var project = store.createProject()
+        project.name = "Sample"
+        let folder = store.mediaFolder(for: project.id)
+        var clips: [Clip] = []
+        let samples: [(String, String)] = [("sample_landscape", "mp4"), ("sample_portrait", "mov"), ("sample_photo", "jpg")]
+        for (name, ext) in samples {
+            guard let source = Bundle.main.url(forResource: name, withExtension: ext) else { continue }
+            let file = store.newMediaFile(for: project.id, ext: ext)
+            do {
+                try FileManager.default.copyItem(at: source, to: file.url)
+                if ext == "jpg" {
+                    clips.append(try MediaProbe.photoClip(fileName: file.fileName, mediaFolder: folder))
+                } else {
+                    clips.append(try await MediaProbe.videoClip(fileName: file.fileName, mediaFolder: folder))
+                }
+            } catch {
+                continue
+            }
+        }
+        project.clips = clips
+        store.save(project)
     }
 }

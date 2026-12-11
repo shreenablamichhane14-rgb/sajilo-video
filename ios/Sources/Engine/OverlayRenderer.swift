@@ -1,0 +1,211 @@
+import UIKit
+import CoreImage
+
+/// One overlay, drawn once at build time and already placed on the canvas.
+struct RenderOverlay {
+    /// Transparent picture in canvas coordinates (Core Image: origin at the bottom left).
+    let image: CIImage
+    /// Seconds of the finished video.
+    let start: Double
+    let end: Double
+    let fadesIn: Bool
+    let fadesOut: Bool
+
+    /// 0 = hidden, 1 = fully shown.
+    func opacity(at time: Double) -> Double {
+        if time < start - 0.0001 || time >= end + 0.0001 { return 0 }
+        var alpha = 1.0
+        if fadesIn { alpha = min(alpha, (time - start) / OverlayRenderer.fadeSeconds) }
+        if fadesOut { alpha = min(alpha, (end - time) / OverlayRenderer.fadeSeconds) }
+        return min(max(alpha, 0), 1)
+    }
+}
+
+/// How one text style is drawn.
+fileprivate struct OverlayLook {
+    var font: UIFont
+    var textColor: UIColor = UIColor.white
+    var strokeColor: UIColor? = nil
+    /// Outline thickness in percent of the font size.
+    var strokePercent: CGFloat = 0
+    var shadow: NSShadow? = nil
+    var boxColor: UIColor? = nil
+    var cornerRadius: CGFloat = 0
+    /// Room around the letters inside the drawn block.
+    var padX: CGFloat
+    var padY: CGFloat
+}
+
+/// Turns a TextOverlay into a transparent CIImage at render resolution.
+enum OverlayRenderer {
+
+    static let fadeSeconds = 0.2
+
+    /// All overlays of a project, each drawn once. `total` is the length of the finished video in seconds.
+    @MainActor
+    static func renderAll(_ overlays: [TextOverlay], canvas: CGSize, total: Double) -> [RenderOverlay] {
+        var result: [RenderOverlay] = []
+        for overlay in overlays {
+            let start = max(overlay.start, 0)
+            let end = overlay.end(total: total)
+            if start >= total || end - start < 0.001 { continue }
+            guard let picture = OverlayRenderer.image(for: overlay, canvas: canvas) else { continue }
+            result.append(RenderOverlay(image: picture,
+                                        start: overlay.start,
+                                        end: end,
+                                        fadesIn: overlay.start > 0.05,
+                                        fadesOut: end < total - 0.05))
+        }
+        return result
+    }
+
+    /// The overlay as a transparent picture, already moved to its place on a canvas of `canvas` pixels.
+    /// nil when there is nothing to draw.
+    @MainActor
+    static func image(for overlay: TextOverlay, canvas: CGSize) -> CIImage? {
+        let text = overlay.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let canvasW = floor(canvas.width)
+        let canvasH = floor(canvas.height)
+        guard !text.isEmpty, canvasW >= 8, canvasH >= 8 else { return nil }
+
+        let shortSide = min(canvasW, canvasH)
+        let fraction = CGFloat(RenderMath.clamp(overlay.size, 0.01, 1.0, fallback: 0.07))
+        let fontSize = max(fraction * shortSide, 6)
+        let look = OverlayRenderer.look(for: overlay, fontSize: fontSize)
+
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        paragraph.lineBreakMode = .byWordWrapping
+
+        var fillAttributes: [NSAttributedString.Key: Any] = [
+            .font: look.font,
+            .foregroundColor: look.textColor,
+            .paragraphStyle: paragraph
+        ]
+        if let shadow = look.shadow {
+            fillAttributes[.shadow] = shadow
+        }
+        let fillText = NSAttributedString(string: text, attributes: fillAttributes)
+
+        // Text wraps at 88 percent of the canvas width.
+        let wrapWidth = max(canvasW * 0.88 - 2 * look.padX, fontSize)
+        let drawOptions: NSStringDrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
+        let measured = fillText.boundingRect(with: CGSize(width: wrapWidth, height: CGFloat.greatestFiniteMagnitude),
+                                             options: drawOptions, context: nil)
+        let textW = max(ceil(measured.width) + 2, 2)
+        let textH = max(ceil(measured.height) + 1, 2)
+
+        let blockW = min(ceil(textW + 2 * look.padX), canvasW)
+        let blockH = min(ceil(textH + 2 * look.padY), canvasH)
+        let textRect = CGRect(x: (blockW - textW) / 2, y: (blockH - textH) / 2, width: textW, height: textH)
+        let blockRect = CGRect(x: 0, y: 0, width: blockW, height: blockH)
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        format.preferredRange = .standard
+        let renderer = UIGraphicsImageRenderer(size: blockRect.size, format: format)
+        let picture = renderer.image { rendererContext in
+            if let box = look.boxColor {
+                box.setFill()
+                if look.cornerRadius > 0 {
+                    UIBezierPath(roundedRect: blockRect, cornerRadius: look.cornerRadius).fill()
+                } else {
+                    UIBezierPath(rect: blockRect).fill()
+                }
+            }
+            if let strokeColor = look.strokeColor, look.strokePercent > 0 {
+                // First pass: only the thick outline. The letters are drawn over it afterwards,
+                // so the outline never eats into them.
+                rendererContext.cgContext.setLineJoin(.round)
+                let strokeAttributes: [NSAttributedString.Key: Any] = [
+                    .font: look.font,
+                    .foregroundColor: strokeColor,
+                    .strokeColor: strokeColor,
+                    .strokeWidth: look.strokePercent,
+                    .paragraphStyle: paragraph
+                ]
+                let strokeText = NSAttributedString(string: text, attributes: strokeAttributes)
+                strokeText.draw(with: textRect, options: drawOptions, context: nil)
+            }
+            fillText.draw(with: textRect, options: drawOptions, context: nil)
+        }
+        guard let cgImage = picture.cgImage else { return nil }
+
+        // Block centre at (x, y) of the canvas, y measured from the TOP, nudged to stay inside.
+        let xFraction = CGFloat(RenderMath.clamp(overlay.x, 0, 1, fallback: 0.5))
+        let yFraction = CGFloat(RenderMath.clamp(overlay.y, 0, 1, fallback: 0.5))
+        var left = (xFraction * canvasW - blockW / 2).rounded()
+        var top = (yFraction * canvasH - blockH / 2).rounded()
+        left = min(max(left, 0), canvasW - blockW)
+        top = min(max(top, 0), canvasH - blockH)
+        // Core Image counts y from the bottom.
+        let originY = canvasH - top - blockH
+
+        return CIImage(cgImage: cgImage).transformed(by: CGAffineTransform(translationX: left, y: originY))
+    }
+
+    // MARK: - Styles
+
+    private static func look(for overlay: TextOverlay, fontSize: CGFloat) -> OverlayLook {
+        if overlay.kind == .sticker {
+            // One emoji, drawn plain.
+            let pad = ceil(fontSize * 0.08)
+            return OverlayLook(font: UIFont.systemFont(ofSize: fontSize), padX: pad, padY: pad)
+        }
+        switch overlay.style {
+        case .plain:
+            let pad = ceil(fontSize * 0.3)
+            var look = OverlayLook(font: UIFont.systemFont(ofSize: fontSize, weight: .semibold), padX: pad, padY: pad)
+            look.shadow = softShadow(fontSize: fontSize)
+            return look
+        case .outline:
+            let pad = ceil(fontSize * 0.22)
+            var look = OverlayLook(font: UIFont.systemFont(ofSize: fontSize, weight: .bold), padX: pad, padY: pad)
+            look.strokeColor = UIColor.black
+            look.strokePercent = 14
+            return look
+        case .boxed:
+            var look = OverlayLook(font: UIFont.systemFont(ofSize: fontSize, weight: .semibold),
+                                   padX: ceil(fontSize * 0.45), padY: ceil(fontSize * 0.25))
+            look.boxColor = UIColor(white: 0, alpha: 0.62)
+            look.cornerRadius = fontSize * 0.3
+            return look
+        case .yellow:
+            let pad = ceil(fontSize * 0.22)
+            var look = OverlayLook(font: UIFont.systemFont(ofSize: fontSize, weight: .heavy), padX: pad, padY: pad)
+            look.textColor = UIColor(red: 1.0, green: 0.86, blue: 0.1, alpha: 1.0)
+            look.strokeColor = UIColor.black
+            look.strokePercent = 14
+            return look
+        case .banner:
+            var look = OverlayLook(font: UIFont.systemFont(ofSize: fontSize, weight: .bold),
+                                   padX: ceil(fontSize * 0.7), padY: ceil(fontSize * 0.28))
+            look.boxColor = UIColor(red: 0.80, green: 0.10, blue: 0.13, alpha: 1.0)
+            look.cornerRadius = 0
+            return look
+        case .elegant:
+            let pad = ceil(fontSize * 0.3)
+            var look = OverlayLook(font: serifFont(size: fontSize), padX: pad, padY: pad)
+            look.shadow = softShadow(fontSize: fontSize)
+            return look
+        }
+    }
+
+    /// The system serif design. Scripts it does not hold (Devanagari) fall back to the system's own font.
+    private static func serifFont(size: CGFloat) -> UIFont {
+        let base = UIFont.systemFont(ofSize: size, weight: .medium)
+        if let descriptor = base.fontDescriptor.withDesign(.serif) {
+            return UIFont(descriptor: descriptor, size: size)
+        }
+        return base
+    }
+
+    private static func softShadow(fontSize: CGFloat) -> NSShadow {
+        let shadow = NSShadow()
+        shadow.shadowColor = UIColor.black.withAlphaComponent(0.65)
+        shadow.shadowOffset = CGSize(width: 0, height: fontSize * 0.04)
+        shadow.shadowBlurRadius = fontSize * 0.12
+        return shadow
+    }
+}

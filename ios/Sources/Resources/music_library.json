@@ -1,0 +1,390 @@
+{
+  "licence": "Creative Commons Attribution 4.0",
+  "author": "Kevin MacLeod (incompetech.com)",
+  "tracks": [
+    {
+      "id": "carefree",
+      "title": "Carefree",
+      "mood": "happy",
+      "seconds": 205,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Carefree.mp3",
+      "credit": "\"Carefree\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "wallpaper",
+      "title": "Wallpaper",
+      "mood": "happy",
+      "seconds": 220,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Wallpaper.mp3",
+      "credit": "\"Wallpaper\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "happy-alley",
+      "title": "Happy Alley",
+      "mood": "happy",
+      "seconds": 80,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Happy%20Alley.mp3",
+      "credit": "\"Happy Alley\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "carpe-diem",
+      "title": "Carpe Diem",
+      "mood": "happy",
+      "seconds": 295,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Carpe%20Diem.mp3",
+      "credit": "\"Carpe Diem\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "sunshine",
+      "title": "Sunshine",
+      "mood": "happy",
+      "seconds": 202,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Sunshine%20A.mp3",
+      "credit": "\"Sunshine\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "easy-lemon",
+      "title": "Easy Lemon",
+      "mood": "happy",
+      "seconds": 126,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Easy%20Lemon.mp3",
+      "credit": "\"Easy Lemon\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "clear-air",
+      "title": "Clear Air",
+      "mood": "calm",
+      "seconds": 184,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Clear%20Air.mp3",
+      "credit": "\"Clear Air\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "morning",
+      "title": "Morning",
+      "mood": "calm",
+      "seconds": 153,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Morning.mp3",
+      "credit": "\"Morning\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "evening",
+      "title": "Evening",
+      "mood": "calm",
+      "seconds": 186,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Evening.mp3",
+      "credit": "\"Evening\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "dreamer",
+      "title": "Dreamer",
+      "mood": "calm",
+      "seconds": 204,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Dreamer.mp3",
+      "credit": "\"Dreamer\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "autumn-day",
+      "title": "Autumn Day",
+      "mood": "calm",
+      "seconds": 185,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Autumn%20Day.mp3",
+      "credit": "\"Autumn Day\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "water-lily",
+      "title": "Water Lily",
+      "mood": "calm",
+      "seconds": 144,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Water%20Lily.mp3",
+      "credit": "\"Water Lily\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "there-is-romance",
+      "title": "There is Romance",
+      "mood": "love",
+      "seconds": 198,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/There%20is%20Romance.mp3",
+      "credit": "\"There is Romance\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "reawakening",
+      "title": "Reawakening",
+      "mood": "love",
+      "seconds": 214,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Reawakening.mp3",
+      "credit": "\"Reawakening\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "canon-in-d-major",
+      "title": "Canon in D Major",
+      "mood": "love",
+      "seconds": 356,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Canon%20in%20D%20Major.mp3",
+      "credit": "\"Canon in D Major\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "simple-duet",
+      "title": "Simple Duet",
+      "mood": "love",
+      "seconds": 199,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Simple%20Duet.mp3",
+      "credit": "\"Simple Duet\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "two-together",
+      "title": "Two Together",
+      "mood": "love",
+      "seconds": 117,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Two%20Together.mp3",
+      "credit": "\"Two Together\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "last-kiss-goodnight",
+      "title": "Last Kiss Goodnight",
+      "mood": "love",
+      "seconds": 186,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Last%20Kiss%20Goodnight.mp3",
+      "credit": "\"Last Kiss Goodnight\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "vadodora",
+      "title": "Vadodora",
+      "mood": "festive",
+      "seconds": 223,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Vadodora.mp3",
+      "credit": "\"Vadodora\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "naraina",
+      "title": "Naraina",
+      "mood": "festive",
+      "seconds": 211,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Naraina.mp3",
+      "credit": "\"Naraina\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "jalandhar",
+      "title": "Jalandhar",
+      "mood": "festive",
+      "seconds": 249,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Jalandhar.mp3",
+      "credit": "\"Jalandhar\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "beachfront-celebration",
+      "title": "Beachfront Celebration",
+      "mood": "festive",
+      "seconds": 187,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Beachfront%20Celebration.mp3",
+      "credit": "\"Beachfront Celebration\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "leblon",
+      "title": "Leblon",
+      "mood": "festive",
+      "seconds": 197,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Leblon.mp3",
+      "credit": "\"Leblon\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "thatched-villagers",
+      "title": "Thatched Villagers",
+      "mood": "festive",
+      "seconds": 245,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Thatched%20Villagers.mp3",
+      "credit": "\"Thatched Villagers\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "dhaka",
+      "title": "Dhaka",
+      "mood": "prayer",
+      "seconds": 248,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Dhaka.mp3",
+      "credit": "\"Dhaka\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "nu-flute",
+      "title": "Nu Flute",
+      "mood": "prayer",
+      "seconds": 83,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Nu%20Flute.mp3",
+      "credit": "\"Nu Flute\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "ripples",
+      "title": "Ripples",
+      "mood": "prayer",
+      "seconds": 205,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Ripples.mp3",
+      "credit": "\"Ripples\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "river-fire",
+      "title": "River Fire",
+      "mood": "prayer",
+      "seconds": 400,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/River%20Fire.mp3",
+      "credit": "\"River Fire\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "meditation-impromptu-01",
+      "title": "Meditation Impromptu 01",
+      "mood": "prayer",
+      "seconds": 213,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Meditation%20Impromptu%2001.mp3",
+      "credit": "\"Meditation Impromptu 01\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "enchanted-journey",
+      "title": "Enchanted Journey",
+      "mood": "prayer",
+      "seconds": 270,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Enchanted%20Journey.mp3",
+      "credit": "\"Enchanted Journey\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "on-my-way",
+      "title": "On My Way",
+      "mood": "travel",
+      "seconds": 253,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/On%20My%20Way.mp3",
+      "credit": "\"On My Way\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "ave-marimba",
+      "title": "Ave Marimba",
+      "mood": "travel",
+      "seconds": 170,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Ave%20Marimba.mp3",
+      "credit": "\"Ave Marimba\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "skye-cuillin",
+      "title": "Skye Cuillin",
+      "mood": "travel",
+      "seconds": 193,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Skye%20Cuillin.mp3",
+      "credit": "\"Skye Cuillin\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "windswept",
+      "title": "Windswept",
+      "mood": "travel",
+      "seconds": 208,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Windswept.mp3",
+      "credit": "\"Windswept\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "porch-swing-days-slower",
+      "title": "Porch Swing Days - slower",
+      "mood": "travel",
+      "seconds": 216,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Porch%20Swing%20Days%20-%20slower.mp3",
+      "credit": "\"Porch Swing Days - slower\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "fretless",
+      "title": "Fretless",
+      "mood": "travel",
+      "seconds": 336,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Fretless.mp3",
+      "credit": "\"Fretless\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "monkeys-spinning-monkeys",
+      "title": "Monkeys Spinning Monkeys",
+      "mood": "kids",
+      "seconds": 125,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Monkeys%20Spinning%20Monkeys.mp3",
+      "credit": "\"Monkeys Spinning Monkeys\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "teddy-bear-waltz",
+      "title": "Teddy Bear Waltz",
+      "mood": "kids",
+      "seconds": 195,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Teddy%20Bear%20Waltz.mp3",
+      "credit": "\"Teddy Bear Waltz\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "fluffing-a-duck",
+      "title": "Fluffing a Duck",
+      "mood": "kids",
+      "seconds": 67,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Fluffing%20a%20Duck.mp3",
+      "credit": "\"Fluffing a Duck\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "daily-beetle",
+      "title": "Daily Beetle",
+      "mood": "kids",
+      "seconds": 317,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Daily%20Beetle.mp3",
+      "credit": "\"Daily Beetle\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "merry-go",
+      "title": "Merry Go",
+      "mood": "kids",
+      "seconds": 120,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Merry%20Go.mp3",
+      "credit": "\"Merry Go\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "melodie-victoria",
+      "title": "Melodie Victoria",
+      "mood": "kids",
+      "seconds": 241,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Melodie%20Victoria.mp3",
+      "credit": "\"Melodie Victoria\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "touching-moments-two-higher",
+      "title": "Touching Moments Two - Higher",
+      "mood": "tender",
+      "seconds": 174,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Touching%20Moments%20Two%20-%20Higher.mp3",
+      "credit": "\"Touching Moments Two - Higher\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "at-rest",
+      "title": "At Rest",
+      "mood": "tender",
+      "seconds": 207,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/At%20Rest.mp3",
+      "credit": "\"At Rest\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "bittersweet",
+      "title": "Bittersweet",
+      "mood": "tender",
+      "seconds": 202,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Bittersweet.mp3",
+      "credit": "\"Bittersweet\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "promises-to-keep",
+      "title": "Promises to Keep",
+      "mood": "tender",
+      "seconds": 304,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Promises%20to%20Keep.mp3",
+      "credit": "\"Promises to Keep\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "reminiscing",
+      "title": "Reminiscing",
+      "mood": "tender",
+      "seconds": 152,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Reminiscing.mp3",
+      "credit": "\"Reminiscing\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    },
+    {
+      "id": "awaiting-return",
+      "title": "Awaiting Return",
+      "mood": "tender",
+      "seconds": 105,
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Awaiting%20Return.mp3",
+      "credit": "\"Awaiting Return\" by Kevin MacLeod (incompetech.com). Licensed under Creative Commons Attribution 4.0."
+    }
+  ]
+}

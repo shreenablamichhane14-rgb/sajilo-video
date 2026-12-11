@@ -206,6 +206,38 @@ when they do not overlap, otherwise use more).
 - The compositor must be safe when a source frame is missing (draw the background colour, never crash),
   must finish every request exactly once, and must honour `cancelAllPendingVideoCompositionRequests`.
 
+## Addendum: green screen and fun sounds (added after the first engine pass had started)
+`Models.swift` gained `Clip.chroma: ChromaKey?`, `Project.soundEffects: [SoundEffect]` and `BuiltInSounds`.
+The first engine pass does not know about them; a second pass adds them to the builder and the compositor.
+
+New file `ios/Sources/Engine/ChromaKeyRenderer.swift` (its own agent, no dependency on the other engine files):
+```swift
+enum ChromaKeyRenderer {
+    /// Makes the key colour see-through (premultiplied alpha), with a soft edge. Greys, white, black and skin
+    /// tones stay. The result has the same extent as the input. `hue` 0...1, `strength` 0...1.
+    static func removeColor(from image: CIImage, hue: Double, strength: Double) -> CIImage
+    /// Finds the plain background colour of a picture from its border area: a hue 0...1, or nil when the border
+    /// is not mostly one strong colour.
+    static func detectHue(in image: UIImage) -> Double?
+}
+```
+Rules for the second pass:
+- A clip with `chroma != nil`: after orientation, rotation, mirror and look its key colour is removed
+  (`ChromaKeyRenderer.removeColor`), then it is placed by the usual fit / fill rule. BEHIND it, covering the whole
+  canvas (scaled to fill, centred) comes its backdrop: the photo `backdropFileName` (loaded once at build time
+  like a photo clip), or the video `backdropFileName` (see below), or the plain `backdropColor` (black, white,
+  blue = sRGB 0.16 0.45 0.9, pink = sRGB 1.0 0.6 0.75). The project background is not used for such a clip.
+  A missing backdrop file falls back to the colour.
+- Backdrop videos are picture only (no sound), on their own video tracks: persistent track ID 7 for clips with an
+  even index, 8 for an odd index. The backdrop plays at normal speed from its beginning for the clip's play time
+  and starts again when it is shorter (insert it repeatedly). Its frames need the same upright orientation maths.
+- Fun sounds: every `SoundEffect` whose `BuiltInSounds.url(forID:)` exists plays its whole file from `start`
+  (cut at the end of the video) at `volume`, on audio tracks with persistent IDs from 20 up (two sounds that
+  overlap in time go on different tracks; reuse a track once it is free). Voice-overs use IDs 6 and 9 to 19.
+- `structureKey` additionally changes with: each clip's backdrop VIDEO file name (or none) and every fun sound's
+  id and start. It does not change for hue, strength, a backdrop photo or a backdrop colour.
+- Test media for it: `sample_green.mp4` (640x360, 3 s: flat bright green with a solid red square in the middle).
+
 ## Test media in the app bundle (made by the assets agent)
 - `carrier.mp4`: black, 64x64, 60 s, 10 fps, H.264, no audio.
 - `sample_landscape.mp4`: 640x360, 4 s, 30 fps, H.264 + AAC 440 Hz tone, moving test pattern, the word TOP near the top.

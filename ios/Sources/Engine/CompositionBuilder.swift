@@ -1,0 +1,866 @@
+import AVFoundation
+import CoreGraphics
+import Foundation
+
+// Turns a Project into an AVComposition, a video composition for FrameCompositor and an audio mix.
+// Track IDs are fixed: video A = 1, video B = 2, clip sound A = 3, B = 4, music = 5, voice-overs = 6 and
+// 9 to 19, green-screen backdrop videos = 7 (even clip index) and 8 (odd), fun sounds = 20 and up.
+
+// MARK: - Private build state
+
+/// A video (or carrier) file as the builder needs it.
+fileprivate struct RenderVideoSource {
+    /// Held on purpose: a track has only a weak reference to its asset, and an insert from a track
+    /// whose asset is gone fails. The session keeps every source until the build is over.
+    let asset: AVAsset
+    let videoTrack: AVAssetTrack
+    let videoRange: CMTimeRange
+    let naturalSize: CGSize
+    let preferredTransform: CGAffineTransform
+    let audioTrack: AVAssetTrack?
+    let audioRange: CMTimeRange
+}
+
+/// A sound file (music, a voice recording or a fun sound).
+fileprivate struct RenderAudioSource {
+    /// Held on purpose, like the asset of a video source.
+    let asset: AVAsset
+    let track: AVAssetTrack
+    let range: CMTimeRange
+}
+
+/// One clip after it was put into the tracks. Times are ticks of 1/600 s.
+fileprivate struct RenderPlacedClip {
+    let startTicks: Int64
+    let endTicks: Int64
+    /// nil only when not even the black carrier could be placed.
+    let layer: RenderLayer?
+    /// The sound track (3 or 4) that carries this clip's sound, when it has any.
+    let audioKey: CMPersistentTrackID?
+    let volume: Float
+}
+
+fileprivate struct RenderVideoPlacement {
+    let layer: RenderLayer
+    let audioKey: CMPersistentTrackID?
+}
+
+/// The mutable state of one build. Lives only inside `CompositionBuilder.build`.
+fileprivate final class RenderBuildSession {
+    let composition = AVMutableComposition()
+    let mediaFolder: URL
+    let renderSize: CGSize
+
+    /// Composition tracks by the ID we asked for (1...).
+    private var tracks: [CMPersistentTrackID: AVMutableCompositionTrack] = [:]
+    /// Where the last insert into a track ends.
+    private var trackEnds: [CMPersistentTrackID: Int64] = [:]
+    private var mixParameters: [CMPersistentTrackID: AVMutableAudioMixInputParameters] = [:]
+    private var videoSources: [String: RenderVideoSource] = [:]
+    /// Sound files by their path. Kept until the build ends, so their assets stay alive through every insert.
+    private var audioSources: [String: RenderAudioSource] = [:]
+    private var unreadableFiles: Set<String> = []
+    private var carrier: RenderVideoSource?
+    private var carrierWasLoaded = false
+
+    init(mediaFolder: URL, renderSize: CGSize) {
+        self.mediaFolder = mediaFolder
+        self.renderSize = renderSize
+    }
+
+    // MARK: Tracks
+
+    func endOfTrack(_ key: CMPersistentTrackID) -> Int64 {
+        return trackEnds[key] ?? 0
+    }
+
+    /// The composition track for a fixed ID. It is created only when something is about to be inserted.
+    private func track(_ key: CMPersistentTrackID, _ mediaType: AVMediaType) -> AVMutableCompositionTrack? {
+        if let existing = tracks[key] { return existing }
+        guard let made = composition.addMutableTrack(withMediaType: mediaType, preferredTrackID: key) else { return nil }
+        tracks[key] = made
+        return made
+    }
+
+    /// A track that got nothing (its first insert failed) must not stay in the composition.
+    private func discardIfEmpty(_ key: CMPersistentTrackID) {
+        guard let existing = tracks[key] else { return }
+        let segments: [AVCompositionTrackSegment] = existing.segments ?? []
+        if segments.isEmpty {
+            composition.removeTrack(existing)
+            tracks[key] = nil
+            mixParameters[key] = nil
+            trackEnds[key] = nil
+        }
+    }
+
+    func parameters(for key: CMPersistentTrackID) -> AVMutableAudioMixInputParameters? {
+        if let existing = mixParameters[key] { return existing }
+        guard let soundTrack = tracks[key] else { return nil }
+        let made = AVMutableAudioMixInputParameters(track: soundTrack)
+        mixParameters[key] = made
+        return made
+    }
+
+    func allMixParameters() -> [AVMutableAudioMixInputParameters] {
+        var result: [AVMutableAudioMixInputParameters] = []
+        for key in mixParameters.keys.sorted() {
+            if let input = mixParameters[key] {
+                result.append(input)
+            }
+        }
+        return result
+    }
+
+    // MARK: Loading
+
+    private static func loadVideoSource(url: URL) async -> RenderVideoSource? {
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        do {
+            let videoTracks = try await asset.loadTracks(withMediaType: .video)
+            guard let video = videoTracks.first else { return nil }
+            let (naturalSize, preferredTransform, timeRange) =
+                try await video.load(.naturalSize, .preferredTransform, .timeRange)
+            guard naturalSize.width >= 1, naturalSize.height >= 1 else { return nil }
+            guard timeRange.start.seconds.isFinite, timeRange.duration.seconds.isFinite,
+                  timeRange.duration.seconds > 0 else { return nil }
+
+            var audioTrack: AVAssetTrack?
+            var audioRange = CMTimeRange.zero
+            let audioTracks = (try? await asset.loadTracks(withMediaType: .audio)) ?? []
+            if let audio = audioTracks.first, let range = try? await audio.load(.timeRange),
+               range.start.seconds.isFinite, range.duration.seconds.isFinite, range.duration.seconds > 0 {
+                audioTrack = audio
+                audioRange = range
+            }
+            return RenderVideoSource(asset: asset, videoTrack: video, videoRange: timeRange,
+                                     naturalSize: naturalSize, preferredTransform: preferredTransform,
+                                     audioTrack: audioTrack, audioRange: audioRange)
+        } catch {
+            print("SAJILO-ENGINE: could not read the video \(url.lastPathComponent): \(error)")
+            return nil
+        }
+    }
+
+    private static func loadAudioSource(url: URL) async -> RenderAudioSource? {
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        do {
+            let audioTracks = try await asset.loadTracks(withMediaType: .audio)
+            guard let audio = audioTracks.first else { return nil }
+            var range = try await audio.load(.timeRange)
+            guard range.start.seconds.isFinite, range.duration.seconds.isFinite,
+                  range.duration.seconds > 0 else { return nil }
+            // Never trust more sound than the file says it has.
+            if let fileDuration = try? await asset.load(.duration),
+               fileDuration.seconds.isFinite, fileDuration.seconds > 0, range.end > fileDuration,
+               fileDuration > range.start {
+                range = CMTimeRange(start: range.start, end: fileDuration)
+            }
+            return RenderAudioSource(asset: asset, track: audio, range: range)
+        } catch {
+            print("SAJILO-ENGINE: could not read the sound \(url.lastPathComponent): \(error)")
+            return nil
+        }
+    }
+
+    private func videoSource(fileName: String) async -> RenderVideoSource? {
+        if fileName.isEmpty { return nil }
+        if let known = videoSources[fileName] { return known }
+        if unreadableFiles.contains(fileName) { return nil }
+        let url = mediaFolder.appendingPathComponent(fileName)
+        if let loaded = await RenderBuildSession.loadVideoSource(url: url) {
+            videoSources[fileName] = loaded
+            return loaded
+        }
+        unreadableFiles.insert(fileName)
+        return nil
+    }
+
+    /// A sound file, loaded once. The session keeps it (and with it its asset) until the build ends.
+    private func audioSource(url: URL) async -> RenderAudioSource? {
+        let key = url.path
+        if let known = audioSources[key] { return known }
+        guard let loaded = await RenderBuildSession.loadAudioSource(url: url) else { return nil }
+        audioSources[key] = loaded
+        return loaded
+    }
+
+    private func carrierSource() async -> RenderVideoSource? {
+        if carrierWasLoaded { return carrier }
+        carrierWasLoaded = true
+        guard let url = Bundle.main.url(forResource: "carrier", withExtension: "mp4") else { return nil }
+        carrier = await RenderBuildSession.loadVideoSource(url: url)
+        return carrier
+    }
+
+    // MARK: Placing clips
+
+    /// Puts a video clip (and its sound) into the tracks. nil when the file cannot be used.
+    func placeVideo(clip: Clip, videoKey: CMPersistentTrackID, audioKey: CMPersistentTrackID,
+                    startTicks: Int64, endTicks: Int64) async -> RenderVideoPlacement? {
+        guard let source = await videoSource(fileName: clip.fileName) else { return nil }
+
+        // Clamp the trim into what the file really holds.
+        let fileStart = source.videoRange.start.seconds
+        let fileEnd = source.videoRange.end.seconds
+        let lowest = max(fileStart, 0.0)
+        let trimStart: Double = clip.trimStart.isFinite ? clip.trimStart : lowest
+        let trimEnd: Double = clip.trimEnd.isFinite ? clip.trimEnd : fileEnd
+        let low = max(trimStart, lowest)
+        let high = min(trimEnd, fileEnd)
+        guard high - low >= 0.02 else { return nil }
+
+        let oriented = RenderLayer.upright(naturalSize: source.naturalSize,
+                                           preferredTransform: source.preferredTransform)
+        guard oriented.size.width >= 1, oriented.size.height >= 1 else { return nil }
+
+        let at = RenderTime.time(ticks: startTicks)
+        let target = RenderTime.time(ticks: endTicks - startTicks)
+        let sourceStart = RenderTime.time(low)
+        var sourceDuration = RenderTime.time(high - low)
+        if abs(sourceDuration.value - target.value) <= 2 {
+            // Normal speed: take exactly the timeline length, so nothing has to be stretched.
+            sourceDuration = target
+        }
+        if sourceStart + sourceDuration > source.videoRange.end {
+            sourceDuration = source.videoRange.end - sourceStart
+        }
+        guard sourceDuration.seconds.isFinite, sourceDuration.seconds >= 0.02 else { return nil }
+
+        guard let videoTrack = track(videoKey, .video) else { return nil }
+        do {
+            try videoTrack.insertTimeRange(CMTimeRange(start: sourceStart, duration: sourceDuration),
+                                           of: source.videoTrack, at: at)
+        } catch {
+            print("SAJILO-ENGINE: insert failed for the video \(clip.fileName): \(error)")
+            discardIfEmpty(videoKey)
+            return nil
+        }
+        if sourceDuration != target {
+            // Speed change (or a file a little shorter than expected): stretch to the timeline length.
+            videoTrack.scaleTimeRange(CMTimeRange(start: at, duration: sourceDuration), toDuration: target)
+        }
+        trackEnds[videoKey] = endTicks
+
+        var usedAudioKey: CMPersistentTrackID?
+        if clip.hasAudio, let audioTrack = source.audioTrack {
+            let ratio = target.seconds / sourceDuration.seconds
+            let placedSound = placeClipSound(fileName: clip.fileName,
+                                             track: audioTrack, trackRange: source.audioRange,
+                                             wantedStart: sourceStart, wantedDuration: sourceDuration,
+                                             ratio: ratio, audioKey: audioKey,
+                                             startTicks: startTicks, endTicks: endTicks)
+            if placedSound { usedAudioKey = audioKey }
+        }
+
+        let layer = RenderLayer(trackID: videoTrack.trackID, kind: .video,
+                                naturalSize: source.naturalSize,
+                                uprightTransform: oriented.transform,
+                                uprightSize: oriented.size,
+                                clip: clip, photo: nil,
+                                start: RenderTime.seconds(ticks: startTicks),
+                                duration: RenderTime.seconds(ticks: endTicks - startTicks))
+        return RenderVideoPlacement(layer: layer, audioKey: usedAudioKey)
+    }
+
+    /// The sound of a video clip. `ratio` is timeline seconds per second of the file (1 / speed).
+    /// `fileName` is only used to name the clip in the log.
+    private func placeClipSound(fileName: String, track sourceTrack: AVAssetTrack, trackRange: CMTimeRange,
+                                wantedStart: CMTime, wantedDuration: CMTime, ratio: Double,
+                                audioKey: CMPersistentTrackID, startTicks: Int64, endTicks: Int64) -> Bool {
+        guard ratio.isFinite, ratio > 0 else { return false }
+        // The part of the wanted range that the sound track really has.
+        let wantedEnd = wantedStart + wantedDuration
+        let partStart = max(wantedStart, trackRange.start)
+        let partEnd = min(wantedEnd, trackRange.end)
+        guard partEnd > partStart else { return false }
+        var part = partEnd - partStart
+        guard part.seconds.isFinite, part.seconds >= 0.02 else { return false }
+
+        let lead = (partStart - wantedStart).seconds * ratio
+        var atTicks = startTicks + RenderTime.ticks(lead)
+        atTicks = max(atTicks, endOfTrack(audioKey))
+        guard atTicks < endTicks else { return false }
+        let room = endTicks - atTicks
+
+        let sameSpeed = abs(ratio - 1) < 0.002
+        var scaledTicks: Int64 = 0
+        if sameSpeed {
+            // Normal speed: never stretch sound, just do not take more than fits.
+            let roomTime = RenderTime.time(ticks: room)
+            if part > roomTime { part = roomTime }
+        } else {
+            scaledTicks = min(RenderTime.ticks(part.seconds * ratio), room)
+            guard scaledTicks > 0 else { return false }
+        }
+
+        guard let audioTrack = track(audioKey, .audio) else { return false }
+        let at = RenderTime.time(ticks: atTicks)
+        do {
+            try audioTrack.insertTimeRange(CMTimeRange(start: partStart, duration: part), of: sourceTrack, at: at)
+        } catch {
+            print("SAJILO-ENGINE: insert failed for the sound of the video \(fileName): \(error)")
+            discardIfEmpty(audioKey)
+            return false
+        }
+        if !sameSpeed {
+            let scaled = RenderTime.time(ticks: scaledTicks)
+            if part != scaled {
+                audioTrack.scaleTimeRange(CMTimeRange(start: at, duration: part), toDuration: scaled)
+            }
+        }
+        trackEnds[audioKey] = endTicks
+        return true
+    }
+
+    /// Black carrier frames for a stretch of the timeline. Returns the real track ID, nil when it failed.
+    private func placeCarrier(videoKey: CMPersistentTrackID, startTicks: Int64, endTicks: Int64) async -> CMPersistentTrackID? {
+        guard endTicks > startTicks, let source = await carrierSource() else { return nil }
+        let target = RenderTime.time(ticks: endTicks - startTicks)
+        let whole = source.videoRange.duration
+        // Stay half a second clear of the file's end.
+        var usable = whole - CMTime(value: 300, timescale: 600)
+        if usable.seconds < 0.2 { usable = whole }
+        guard usable.seconds.isFinite, usable.seconds >= 0.05 else { return nil }
+        let sourceDuration = min(target, usable)
+
+        guard let videoTrack = track(videoKey, .video) else { return nil }
+        let at = RenderTime.time(ticks: startTicks)
+        do {
+            try videoTrack.insertTimeRange(CMTimeRange(start: source.videoRange.start, duration: sourceDuration),
+                                           of: source.videoTrack, at: at)
+        } catch {
+            print("SAJILO-ENGINE: insert failed for the carrier carrier.mp4: \(error)")
+            discardIfEmpty(videoKey)
+            return nil
+        }
+        if sourceDuration != target {
+            // Longer than the carrier file: stretch the black frames.
+            videoTrack.scaleTimeRange(CMTimeRange(start: at, duration: sourceDuration), toDuration: target)
+        }
+        trackEnds[videoKey] = endTicks
+        return videoTrack.trackID
+    }
+
+    /// Puts a photo clip into the tracks (as carrier frames; the compositor draws the photo).
+    /// nil when the photo cannot be read. Throws when the carrier file is not in the app.
+    func placePhoto(clip: Clip, videoKey: CMPersistentTrackID, startTicks: Int64, endTicks: Int64) async throws -> RenderLayer? {
+        if clip.fileName.isEmpty { return nil }
+        let url = mediaFolder.appendingPathComponent(clip.fileName)
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let longestSide = max(renderSize.width, renderSize.height)
+        guard let photo = RenderPhotoSource(url: url, maxPixel: longestSide * 1.5) else { return nil }
+        guard let trackID = await placeCarrier(videoKey: videoKey, startTicks: startTicks, endTicks: endTicks) else {
+            throw EngineError.missingMedia("carrier.mp4")
+        }
+        return RenderLayer(trackID: trackID, kind: .photo,
+                           naturalSize: .zero,
+                           uprightTransform: .identity,
+                           uprightSize: CGSize(width: clip.displayWidth, height: clip.displayHeight),
+                           clip: clip, photo: photo,
+                           start: RenderTime.seconds(ticks: startTicks),
+                           duration: RenderTime.seconds(ticks: endTicks - startTicks))
+    }
+
+    /// Keeps the time of a clip that cannot be shown: black carrier frames, drawn as plain background.
+    func placePlaceholder(clip: Clip, videoKey: CMPersistentTrackID, startTicks: Int64, endTicks: Int64) async -> RenderLayer? {
+        guard let trackID = await placeCarrier(videoKey: videoKey, startTicks: startTicks, endTicks: endTicks) else {
+            return nil
+        }
+        return RenderLayer(trackID: trackID, kind: .placeholder,
+                           naturalSize: .zero,
+                           uprightTransform: .identity,
+                           uprightSize: .zero,
+                           clip: clip, photo: nil,
+                           start: RenderTime.seconds(ticks: startTicks),
+                           duration: RenderTime.seconds(ticks: endTicks - startTicks))
+    }
+
+    // MARK: Green screen backdrops
+
+    /// What shows behind a green-screen clip besides its plain colour: its photo, or its video put on the
+    /// backdrop track `videoKey` (7 or 8) for the clip's time. nil when the clip names no file or the file
+    /// cannot be used: the compositor then draws the plain colour.
+    func placeBackdrop(for clip: Clip, videoKey: CMPersistentTrackID,
+                       startTicks: Int64, endTicks: Int64) async -> RenderBackdrop? {
+        guard let chroma = clip.chroma, let name = chroma.backdropFileName, !name.isEmpty else { return nil }
+        let url = mediaFolder.appendingPathComponent(name)
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+
+        if chroma.backdropIsVideo {
+            return await placeBackdropVideo(fileName: name, videoKey: videoKey,
+                                            startTicks: startTicks, endTicks: endTicks)
+        }
+        // A photo: decoded like a photo clip, when a frame first needs it.
+        let longestSide = max(renderSize.width, renderSize.height)
+        guard let photo = RenderPhotoSource(url: url, maxPixel: longestSide * 1.5) else { return nil }
+        return RenderBackdrop(photo: photo, trackID: kCMPersistentTrackID_Invalid,
+                              naturalSize: .zero, uprightTransform: .identity)
+    }
+
+    /// A backdrop video: picture only, at normal speed from its beginning, started again as often as
+    /// needed to cover the clip's time.
+    private func placeBackdropVideo(fileName: String, videoKey: CMPersistentTrackID,
+                                    startTicks: Int64, endTicks: Int64) async -> RenderBackdrop? {
+        guard let source = await videoSource(fileName: fileName) else { return nil }
+        let oriented = RenderLayer.upright(naturalSize: source.naturalSize,
+                                           preferredTransform: source.preferredTransform)
+        guard oriented.size.width >= 1, oriented.size.height >= 1 else { return nil }
+
+        // One round of the video in whole ticks, rounded down, so a piece never reaches past the end of the file.
+        let pieceTicks = Int64((source.videoRange.duration.seconds * 600).rounded(.down))
+        guard pieceTicks >= 60 else { return nil }
+
+        // Never insert before something that is already in the track.
+        let firstTick = max(startTicks, endOfTrack(videoKey))
+        guard firstTick < endTicks, let backdropTrack = track(videoKey, .video) else { return nil }
+        var cursor = firstTick
+        var rounds = 0
+        while cursor < endTicks && rounds < 3000 {
+            let ticks = min(pieceTicks, endTicks - cursor)
+            do {
+                try backdropTrack.insertTimeRange(CMTimeRange(start: source.videoRange.start,
+                                                              duration: RenderTime.time(ticks: ticks)),
+                                                  of: source.videoTrack, at: RenderTime.time(ticks: cursor))
+            } catch {
+                print("SAJILO-ENGINE: insert failed for the backdrop video \(fileName): \(error)")
+                break
+            }
+            cursor += ticks
+            rounds += 1
+        }
+        if cursor == firstTick {
+            // Nothing went in: no backdrop video, the plain colour is drawn.
+            discardIfEmpty(videoKey)
+            return nil
+        }
+        trackEnds[videoKey] = cursor
+        return RenderBackdrop(photo: nil, trackID: backdropTrack.trackID,
+                              naturalSize: source.naturalSize, uprightTransform: oriented.transform)
+    }
+
+    // MARK: Music and voice
+
+    /// Music from 0 with `startOffset` skipped, repeated to the end when it loops, faded out over the last 1.5 s.
+    func placeMusic(_ music: MusicTrack, totalTicks: Int64) async {
+        let musicKey: CMPersistentTrackID = 5
+        var found: URL?
+        if let id = music.builtInID, !id.isEmpty {
+            found = BuiltInMusic.url(forID: id)
+        }
+        if found == nil, let name = music.fileName, !name.isEmpty {
+            found = mediaFolder.appendingPathComponent(name)
+        }
+        guard let url = found, let source = await audioSource(url: url) else { return }
+
+        let fileStart = source.range.start.seconds
+        let length = source.range.duration.seconds
+        guard length >= 0.2 else { return }
+        var offset = RenderMath.clamp(music.startOffset, 0, length, fallback: 0)
+        if length - offset < 0.5 { offset = 0 }
+        // Whole ticks, rounded down and one short, so a piece never reaches past the end of the file.
+        let pieceTicks = Int64(((length - offset) * 600).rounded(.down)) - 1
+        guard pieceTicks >= 60 else { return }
+        let pieceStart = RenderTime.time(fileStart + offset)
+
+        guard let musicTrack = track(musicKey, .audio) else { return }
+        var cursor: Int64 = 0
+        var rounds = 0
+        while cursor < totalTicks && rounds < 5000 {
+            let ticks = min(pieceTicks, totalTicks - cursor)
+            if ticks <= 0 { break }
+            do {
+                try musicTrack.insertTimeRange(CMTimeRange(start: pieceStart, duration: RenderTime.time(ticks: ticks)),
+                                               of: source.track, at: RenderTime.time(ticks: cursor))
+            } catch {
+                print("SAJILO-ENGINE: insert failed for the music \(url.lastPathComponent): \(error)")
+                break
+            }
+            cursor += ticks
+            rounds += 1
+            if !music.loops { break }
+        }
+        if cursor == 0 {
+            discardIfEmpty(musicKey)
+            return
+        }
+        trackEnds[musicKey] = cursor
+
+        guard let musicInput = self.parameters(for: musicKey) else { return }
+        let volume = Float(RenderMath.clamp(music.volume, 0, 1, fallback: 0.45))
+        musicInput.setVolume(volume, at: CMTime.zero)
+        let fadeTicks = min(Int64(900), totalTicks)
+        if fadeTicks > 0 {
+            musicInput.setVolumeRamp(fromStartVolume: volume, toEndVolume: 0,
+                                     timeRange: RenderTime.range(fromTicks: totalTicks - fadeTicks, toTicks: totalTicks))
+        }
+    }
+
+    /// Voice recordings at their start. One track is enough when they do not overlap, otherwise more are used.
+    func placeVoiceOvers(_ voiceOvers: [VoiceOver], totalTicks: Int64) async {
+        let ordered = voiceOvers.sorted { first, second in
+            if first.start != second.start { return first.start < second.start }
+            return first.fileName < second.fileName
+        }
+        var voiceKeys: [CMPersistentTrackID] = []
+        for voice in ordered {
+            if voice.fileName.isEmpty || !voice.start.isFinite { continue }
+            let startTicks = RenderTime.ticks(voice.start)
+            if startTicks >= totalTicks { continue }
+            let url = mediaFolder.appendingPathComponent(voice.fileName)
+            guard let source = await audioSource(url: url) else { continue }
+
+            let fileLength = source.range.duration.seconds
+            var wanted = fileLength
+            if voice.duration.isFinite, voice.duration > 0.01 {
+                wanted = min(voice.duration, fileLength)
+            }
+            var ticks = Int64((wanted * 600).rounded(.down))
+            if wanted >= fileLength { ticks -= 1 }
+            ticks = min(ticks, totalTicks - startTicks)
+            if ticks < 12 { continue }
+
+            // The first voice track that is free at this time, or a new one.
+            var chosen: CMPersistentTrackID?
+            for key in voiceKeys {
+                if endOfTrack(key) <= startTicks {
+                    chosen = key
+                    break
+                }
+            }
+            if chosen == nil {
+                // Voice tracks are 6 and 9 to 19: 7 and 8 belong to the green-screen backdrop videos.
+                if voiceKeys.count >= 12 { continue }
+                let key: CMPersistentTrackID = voiceKeys.isEmpty ? 6 : CMPersistentTrackID(8 + voiceKeys.count)
+                voiceKeys.append(key)
+                chosen = key
+            }
+            guard let key = chosen, let voiceTrack = track(key, .audio) else { continue }
+            let at = RenderTime.time(ticks: startTicks)
+            do {
+                try voiceTrack.insertTimeRange(CMTimeRange(start: source.range.start, duration: RenderTime.time(ticks: ticks)),
+                                               of: source.track, at: at)
+            } catch {
+                print("SAJILO-ENGINE: insert failed for the voice-over \(voice.fileName): \(error)")
+                discardIfEmpty(key)
+                continue
+            }
+            trackEnds[key] = startTicks + ticks
+            if let voiceInput = self.parameters(for: key) {
+                let volume = Float(RenderMath.clamp(voice.volume, 0, 2, fallback: 1))
+                voiceInput.setVolume(volume, at: at)
+            }
+        }
+    }
+
+    // MARK: Fun sounds
+
+    /// Fun sounds: each plays its whole file from its start, cut at the end of the video, at its own volume.
+    /// They use the tracks 20 and up: two sounds that overlap in time go on different tracks, and a track
+    /// is used again once it is free. A sound this app does not ship is skipped.
+    func placeSoundEffects(_ effects: [SoundEffect], totalTicks: Int64) async {
+        let ordered = effects.sorted { first, second in
+            if first.start != second.start { return first.start < second.start }
+            return first.soundID < second.soundID
+        }
+        var soundKeys: [CMPersistentTrackID] = []
+        for effect in ordered {
+            if effect.soundID.isEmpty || !effect.start.isFinite { continue }
+            guard let url = BuiltInSounds.url(forID: effect.soundID) else { continue }
+            let startTicks = RenderTime.ticks(effect.start)
+            if startTicks >= totalTicks { continue }
+            guard let source = await audioSource(url: url) else { continue }
+
+            // The whole file in whole ticks, rounded down and one short, so it never reaches past the
+            // end of the file. Cut where the video ends.
+            var ticks = Int64((source.range.duration.seconds * 600).rounded(.down)) - 1
+            ticks = min(ticks, totalTicks - startTicks)
+            if ticks < 12 { continue }
+
+            // The first sound track that is free at this time, or a new one.
+            var chosen: CMPersistentTrackID?
+            for key in soundKeys {
+                if endOfTrack(key) <= startTicks {
+                    chosen = key
+                    break
+                }
+            }
+            if chosen == nil {
+                if soundKeys.count >= 12 { continue }
+                let key = CMPersistentTrackID(20 + soundKeys.count)
+                soundKeys.append(key)
+                chosen = key
+            }
+            guard let key = chosen, let soundTrack = track(key, .audio) else { continue }
+            let at = RenderTime.time(ticks: startTicks)
+            do {
+                try soundTrack.insertTimeRange(CMTimeRange(start: source.range.start, duration: RenderTime.time(ticks: ticks)),
+                                               of: source.track, at: at)
+            } catch {
+                print("SAJILO-ENGINE: insert failed for the fun sound \(effect.soundID): \(error)")
+                discardIfEmpty(key)
+                continue
+            }
+            trackEnds[key] = startTicks + ticks
+            if let soundInput = self.parameters(for: key) {
+                let volume = Float(RenderMath.clamp(effect.volume, 0, 1, fallback: 0.8))
+                soundInput.setVolume(volume, at: at)
+            }
+        }
+    }
+}
+
+// MARK: - Builder
+
+enum CompositionBuilder {
+
+    /// A string that changes exactly when the AVComposition's tracks or timing would change.
+    /// It does not change for: filter, adjustments, mirror, fill, background, overlays, volumes, nor for a
+    /// green screen's hue, strength, backdrop photo or backdrop colour. A rotation changes it only when it
+    /// changes the shape of the picture (the first clip turned by a quarter on the "original" canvas).
+    static func structureKey(for project: Project) -> String {
+        var parts: [String] = []
+        parts.append("canvas=\(project.canvas.rawValue)")
+        // The shape of the picture, and with it the render size.
+        parts.append("aspect=" + String(format: "%.3f", Double(project.canvasAspect)))
+        parts.append("transition=\(project.transition.rawValue)")
+        for clip in project.clips {
+            // A backdrop VIDEO sits on its own track. A backdrop photo or colour is only drawn.
+            var backdrop: String = "bv-"
+            if let chroma = clip.chroma, chroma.backdropIsVideo,
+               let name = chroma.backdropFileName, !name.isEmpty {
+                backdrop = "bv=" + name
+            }
+            switch clip.kind {
+            case .video:
+                let sound: String = clip.hasAudio ? "a" : "n"
+                let fields: [String] = ["v", clip.fileName, number(clip.trimStart), number(clip.trimEnd),
+                                        number(clip.speed), sound, backdrop]
+                parts.append(fields.joined(separator: ":"))
+            case .photo:
+                let fields: [String] = ["p", clip.fileName, number(clip.photoDuration), backdrop]
+                parts.append(fields.joined(separator: ":"))
+            }
+        }
+        if let music = project.music {
+            let builtIn: String = music.builtInID ?? ""
+            let file: String = music.fileName ?? ""
+            let repeats: String = music.loops ? "loop" : "once"
+            let fields: [String] = ["m", builtIn, file, number(music.startOffset), repeats]
+            parts.append(fields.joined(separator: ":"))
+        } else {
+            parts.append("m:none")
+        }
+        let voices = project.voiceOvers.sorted { first, second in
+            if first.start != second.start { return first.start < second.start }
+            return first.fileName < second.fileName
+        }
+        for voice in voices {
+            let fields: [String] = ["vo", voice.fileName, number(voice.start), number(voice.duration)]
+            parts.append(fields.joined(separator: ":"))
+        }
+        // Fun sounds: which sound and when. Never how loud.
+        let sounds = project.soundEffects.sorted { first, second in
+            if first.start != second.start { return first.start < second.start }
+            return first.soundID < second.soundID
+        }
+        for sound in sounds {
+            let fields: [String] = ["fx", sound.soundID, number(sound.start)]
+            parts.append(fields.joined(separator: ":"))
+        }
+        return parts.joined(separator: "|")
+    }
+
+    private static func number(_ value: Double) -> String {
+        return String(format: "%.4f", value)
+    }
+
+    /// Builds everything needed to play or export the project.
+    static func build(project: Project, mediaFolder: URL, options: RenderOptions) async throws -> BuiltComposition {
+        guard !project.clips.isEmpty else { throw EngineError.emptyProject }
+        let layout = TimelineLayout(project: project)
+        let totalTicks = RenderTime.ticks(layout.total)
+        guard totalTicks > 0 else { throw EngineError.emptyProject }
+
+        let askedShortSide: CGFloat = options.shortSide.isFinite ? options.shortSide : 540
+        let shortSide: CGFloat = max(askedShortSide, 32)
+        let renderSize = project.renderSize(shortSide: shortSide)
+        let fps = max(options.fps, 1)
+        let session = RenderBuildSession(mediaFolder: mediaFolder, renderSize: renderSize)
+
+        // 1. Clips, in timeline order, exactly where the layout says.
+        var placed: [RenderPlacedClip] = []
+        var firstMissing: String?
+        var usableClips = 0
+
+        for (index, clip) in project.clips.enumerated() {
+            if index >= layout.segments.count { break }
+            let segment = layout.segments[index]
+            let videoKey: CMPersistentTrackID = index % 2 == 0 ? 1 : 2
+            let audioKey: CMPersistentTrackID = index % 2 == 0 ? 3 : 4
+
+            var startTicks = min(RenderTime.ticks(segment.start), totalTicks)
+            let endTicks = min(RenderTime.ticks(segment.end), totalTicks)
+            // Never insert before something that is already in the track.
+            startTicks = max(startTicks, session.endOfTrack(videoKey))
+            if endTicks <= startTicks { continue }
+
+            var layer: RenderLayer?
+            var soundKey: CMPersistentTrackID?
+            if clip.playDuration >= 0.05 {
+                switch clip.kind {
+                case .video:
+                    if let done = await session.placeVideo(clip: clip, videoKey: videoKey, audioKey: audioKey,
+                                                           startTicks: startTicks, endTicks: endTicks) {
+                        layer = done.layer
+                        soundKey = done.audioKey
+                    }
+                case .photo:
+                    layer = try await session.placePhoto(clip: clip, videoKey: videoKey,
+                                                         startTicks: startTicks, endTicks: endTicks)
+                }
+                if layer == nil && firstMissing == nil {
+                    firstMissing = clip.fileName
+                }
+            }
+            if var usable = layer {
+                usableClips += 1
+                if clip.chroma != nil {
+                    // Green screen: the clip's backdrop. A backdrop video goes on its own track,
+                    // 7 for a clip with an even index, 8 for an odd one.
+                    let backdropKey: CMPersistentTrackID = index % 2 == 0 ? 7 : 8
+                    usable.backdrop = await session.placeBackdrop(for: clip, videoKey: backdropKey,
+                                                                  startTicks: startTicks, endTicks: endTicks)
+                    layer = usable
+                }
+            } else {
+                // Skipped clip: its time stays in the video as plain background.
+                layer = await session.placePlaceholder(clip: clip, videoKey: videoKey,
+                                                       startTicks: startTicks, endTicks: endTicks)
+            }
+            let volume = Float(RenderMath.clamp(clip.volume, 0, 2, fallback: 1))
+            placed.append(RenderPlacedClip(startTicks: startTicks, endTicks: endTicks, layer: layer,
+                                           audioKey: soundKey, volume: volume))
+        }
+
+        guard usableClips > 0 else {
+            if let name = firstMissing { throw EngineError.missingMedia(name) }
+            throw EngineError.emptyProject
+        }
+
+        // 2. Clip sound: the clip's own volume, ramped across the overlaps with its neighbours.
+        for (position, item) in placed.enumerated() {
+            guard let key = item.audioKey, let clipInput = session.parameters(for: key) else { continue }
+            var fadeInEnd = item.startTicks
+            if position > 0 {
+                let previous = placed[position - 1]
+                if previous.endTicks > item.startTicks {
+                    fadeInEnd = min(previous.endTicks, item.endTicks)
+                }
+            }
+            var fadeOutStart = item.endTicks
+            if position + 1 < placed.count {
+                let next = placed[position + 1]
+                if next.startTicks < item.endTicks {
+                    fadeOutStart = max(next.startTicks, item.startTicks)
+                }
+            }
+            if fadeInEnd > fadeOutStart {
+                let middle = (item.startTicks + item.endTicks) / 2
+                fadeInEnd = middle
+                fadeOutStart = middle
+            }
+            if fadeInEnd > item.startTicks {
+                clipInput.setVolumeRamp(fromStartVolume: 0, toEndVolume: item.volume,
+                                        timeRange: RenderTime.range(fromTicks: item.startTicks, toTicks: fadeInEnd))
+            } else {
+                clipInput.setVolume(item.volume, at: RenderTime.time(ticks: item.startTicks))
+            }
+            if fadeOutStart < item.endTicks {
+                clipInput.setVolumeRamp(fromStartVolume: item.volume, toEndVolume: 0,
+                                        timeRange: RenderTime.range(fromTicks: fadeOutStart, toTicks: item.endTicks))
+            }
+        }
+
+        // 3. Music, voice recordings and fun sounds.
+        if let music = project.music {
+            await session.placeMusic(music, totalTicks: totalTicks)
+        }
+        if !project.voiceOvers.isEmpty {
+            await session.placeVoiceOvers(project.voiceOvers, totalTicks: totalTicks)
+        }
+        if !project.soundEffects.isEmpty {
+            await session.placeSoundEffects(project.soundEffects, totalTicks: totalTicks)
+        }
+
+        // 4. Overlays, drawn once, on the main actor.
+        let totalSeconds = RenderTime.seconds(ticks: totalTicks)
+        let overlays = await OverlayRenderer.renderAll(project.overlays, canvas: renderSize, total: totalSeconds)
+
+        // 5. Instructions: cut the timeline at every clip start and end. Each piece holds the clips that
+        //    are on screen for all of it: one normally, two during a transition, none in a hole.
+        var cutSet: Set<Int64> = [0, totalTicks]
+        for item in placed {
+            cutSet.insert(item.startTicks)
+            cutSet.insert(item.endTicks)
+        }
+        let cuts = cutSet.filter { $0 >= 0 && $0 <= totalTicks }.sorted()
+        var instructions: [RenderInstruction] = []
+        if cuts.count >= 2 {
+            for position in 0..<(cuts.count - 1) {
+                let from = cuts[position]
+                let to = cuts[position + 1]
+                if to <= from { continue }
+                var active = placed.filter { $0.startTicks <= from && $0.endTicks >= to }
+                if active.count > 2 {
+                    active = Array(active.suffix(2))
+                }
+                var layers: [RenderLayer] = []
+                for item in active {
+                    if let layer = item.layer {
+                        layers.append(layer)
+                    }
+                }
+                let style: TransitionStyle = layers.count >= 2 ? project.transition : .none
+                instructions.append(RenderInstruction(timeRange: RenderTime.range(fromTicks: from, toTicks: to),
+                                                      layers: layers,
+                                                      transition: style,
+                                                      canvas: renderSize,
+                                                      background: project.background,
+                                                      overlays: overlays,
+                                                      total: totalSeconds))
+            }
+        }
+        guard !instructions.isEmpty else { throw EngineError.emptyProject }
+
+        // 6. The video composition: our compositor, SDR Rec. 709.
+        let videoComposition = AVMutableVideoComposition()
+        videoComposition.customVideoCompositorClass = FrameCompositor.self
+        videoComposition.renderSize = renderSize
+        videoComposition.frameDuration = CMTime(value: 1, timescale: fps)
+        videoComposition.instructions = instructions
+        videoComposition.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
+        videoComposition.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
+        videoComposition.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
+
+        // 7. The audio mix, only when there is sound.
+        var audioMix: AVAudioMix?
+        let mixParameters = session.allMixParameters()
+        if !mixParameters.isEmpty {
+            let mix = AVMutableAudioMix()
+            mix.inputParameters = mixParameters
+            audioMix = mix
+        }
+
+        let finished: AVComposition = (session.composition.copy() as? AVComposition) ?? session.composition
+        return BuiltComposition(composition: finished,
+                                videoComposition: videoComposition,
+                                audioMix: audioMix,
+                                layout: layout,
+                                duration: totalSeconds,
+                                renderSize: renderSize,
+                                structureKey: structureKey(for: project))
+    }
+}

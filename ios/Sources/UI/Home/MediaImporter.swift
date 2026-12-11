@@ -1,0 +1,321 @@
+import SwiftUI
+import PhotosUI
+import CoreTransferable
+import UniformTypeIdentifiers
+import UIKit
+
+// Getting videos, photos and sounds into a project's media folder.
+
+/// A sound that was copied into the media folder.
+struct ImportedSound {
+    let fileName: String
+    let duration: Double
+    let title: String
+}
+
+/// A video handed over by the photo picker. The picker deletes its own file as soon as the
+/// importing closure returns, so the closure copies it to a temporary file that belongs to us.
+private struct SajiloPickedMovie: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(contentType: .movie) { movie in
+            SentTransferredFile(movie.url)
+        } importing: { received in
+            let source = received.file
+            let ext = source.pathExtension.isEmpty ? "mov" : source.pathExtension
+            let copy = FileManager.default.temporaryDirectory
+                .appendingPathComponent("picked-" + UUID().uuidString + "." + ext)
+            try FileManager.default.copyItem(at: source, to: copy)
+            return SajiloPickedMovie(url: copy)
+        }
+    }
+}
+
+// MARK: - File work (never on the main thread when it can be slow)
+
+/// Moves a file. Falls back to copy and remove. False when neither worked.
+private func sajiloMoveFile(from source: URL, to target: URL) -> Bool {
+    let manager = FileManager.default
+    do {
+        try manager.moveItem(at: source, to: target)
+        return true
+    } catch {
+        do {
+            try manager.copyItem(at: source, to: target)
+            try? manager.removeItem(at: source)
+            return true
+        } catch {
+            return false
+        }
+    }
+}
+
+private func sajiloWriteData(_ data: Data, to url: URL) async -> Bool {
+    await Task.detached(priority: .userInitiated) { () -> Bool in
+        do {
+            try data.write(to: url, options: .atomic)
+            return true
+        } catch {
+            return false
+        }
+    }.value
+}
+
+/// Any picture the phone can read, written again as a JPEG. For the rare photo format ImageIO refuses as it is.
+private func sajiloJPEGData(from data: Data) async -> Data? {
+    await Task.detached(priority: .userInitiated) { () -> Data? in
+        guard let image = UIImage(data: data) else { return nil }
+        return image.jpegData(compressionQuality: 0.92)
+    }.value
+}
+
+/// Copies a file picked in the Files app. Its URL is security scoped: access is opened around the copy.
+private func sajiloCopyScopedFile(from source: URL, to target: URL) async -> Bool {
+    await Task.detached(priority: .userInitiated) { () -> Bool in
+        let scoped = source.startAccessingSecurityScopedResource()
+        defer {
+            if scoped { source.stopAccessingSecurityScopedResource() }
+        }
+        var copied = false
+        var coordinationError: NSError?
+        // The coordinator also fetches a file that is still in iCloud.
+        NSFileCoordinator().coordinate(readingItemAt: source, options: [], error: &coordinationError) { readable in
+            do {
+                try FileManager.default.copyItem(at: readable, to: target)
+                copied = true
+            } catch {
+                copied = false
+            }
+        }
+        if !copied {
+            try? FileManager.default.removeItem(at: target)
+            do {
+                try FileManager.default.copyItem(at: source, to: target)
+                copied = true
+            } catch {
+                copied = false
+            }
+        }
+        return copied
+    }.value
+}
+
+// MARK: - The importer
+
+@MainActor
+final class MediaImporter: ObservableObject {
+    @Published private(set) var isWorking: Bool = false
+    /// Items finished so far in the running import.
+    @Published private(set) var done: Int = 0
+    /// Items in the running import.
+    @Published private(set) var total: Int = 0
+
+    private var running = 0
+
+    init() {}
+
+    /// Copies picked videos and photos into the project's media folder (ProjectStore.newMediaFile) and
+    /// describes them with MediaProbe. Keeps the picked order. Items that fail are skipped.
+    func importPicked(_ items: [PhotosPickerItem], projectID: UUID) async -> [Clip] {
+        begin(count: items.count)
+        var clips: [Clip] = []
+        for item in items {
+            if let clip = await importOne(item, projectID: projectID) {
+                clips.append(clip)
+            }
+            done += 1
+        }
+        finish()
+        return clips
+    }
+
+    /// Moves a just-recorded video file into the media folder. Empty array when it fails.
+    func importRecording(at url: URL, projectID: UUID) async -> [Clip] {
+        begin(count: 1)
+        let clip = await importMovieFile(at: url, projectID: projectID)
+        done = 1
+        finish()
+        if let clip {
+            return [clip]
+        }
+        return []
+    }
+
+    /// Copies a sound file chosen in the Files app (security-scoped URL) into the media folder.
+    func importAudioFile(at url: URL, projectID: UUID) async -> ImportedSound? {
+        begin(count: 1)
+        let sound = await copyAudioFile(at: url, projectID: projectID)
+        done = 1
+        finish()
+        return sound
+    }
+
+    /// Takes the sound out of a video picked from Photos (MediaProbe.extractAudio) into the media folder.
+    func importSound(fromVideo item: PhotosPickerItem, projectID: UUID) async -> ImportedSound? {
+        begin(count: 1)
+        let sound = await extractSound(fromVideo: item, projectID: projectID)
+        done = 1
+        finish()
+        return sound
+    }
+
+    // MARK: Progress
+
+    private func begin(count: Int) {
+        running += 1
+        done = 0
+        total = max(count, 0)
+        isWorking = true
+    }
+
+    private func finish() {
+        running = max(running - 1, 0)
+        if running == 0 {
+            isWorking = false
+        }
+    }
+
+    // MARK: One item
+
+    private func importOne(_ item: PhotosPickerItem, projectID: UUID) async -> Clip? {
+        let types = item.supportedContentTypes
+        let looksLikeVideo = types.contains(where: { $0.conforms(to: .movie) })
+        let looksLikePhoto = types.contains(where: { $0.conforms(to: .image) })
+        if looksLikeVideo {
+            if let clip = await importVideo(item, projectID: projectID) {
+                return clip
+            }
+            if !looksLikePhoto {
+                return nil
+            }
+        }
+        return await importPhoto(item, projectID: projectID)
+    }
+
+    private func importVideo(_ item: PhotosPickerItem, projectID: UUID) async -> Clip? {
+        guard let picked = try? await item.loadTransferable(type: SajiloPickedMovie.self) else {
+            return nil
+        }
+        return await importMovieFile(at: picked.url, projectID: projectID)
+    }
+
+    /// Moves a movie file that we own into the media folder and describes it.
+    private func importMovieFile(at url: URL, projectID: UUID) async -> Clip? {
+        let store = ProjectStore.shared
+        let folder = store.mediaFolder(for: projectID)
+        let ext = url.pathExtension.isEmpty ? "mov" : url.pathExtension
+        let file = store.newMediaFile(for: projectID, ext: ext)
+        guard sajiloMoveFile(from: url, to: file.url) else {
+            try? FileManager.default.removeItem(at: url)
+            return nil
+        }
+        do {
+            let clip = try await MediaProbe.videoClip(fileName: file.fileName, mediaFolder: folder)
+            return clip
+        } catch {
+            try? FileManager.default.removeItem(at: file.url)
+            return nil
+        }
+    }
+
+    private func importPhoto(_ item: PhotosPickerItem, projectID: UUID) async -> Clip? {
+        guard let data = try? await item.loadTransferable(type: Data.self), !data.isEmpty else {
+            return nil
+        }
+        let store = ProjectStore.shared
+        let folder = store.mediaFolder(for: projectID)
+        let types = item.supportedContentTypes
+        let imageType = types.first(where: { $0.conforms(to: .image) && $0.preferredFilenameExtension != nil })
+        let ext = imageType?.preferredFilenameExtension ?? types.first?.preferredFilenameExtension ?? "jpg"
+
+        let file = store.newMediaFile(for: projectID, ext: ext)
+        if await sajiloWriteData(data, to: file.url) {
+            if let clip = try? MediaProbe.photoClip(fileName: file.fileName, mediaFolder: folder) {
+                return clip
+            }
+            try? FileManager.default.removeItem(at: file.url)
+        }
+
+        // Second try: let UIKit read it and keep it as a JPEG.
+        guard let jpeg = await sajiloJPEGData(from: data) else {
+            return nil
+        }
+        let second = store.newMediaFile(for: projectID, ext: "jpg")
+        guard await sajiloWriteData(jpeg, to: second.url) else {
+            return nil
+        }
+        if let clip = try? MediaProbe.photoClip(fileName: second.fileName, mediaFolder: folder) {
+            return clip
+        }
+        try? FileManager.default.removeItem(at: second.url)
+        return nil
+    }
+
+    // MARK: Sounds
+
+    private func copyAudioFile(at url: URL, projectID: UUID) async -> ImportedSound? {
+        let store = ProjectStore.shared
+        let ext = url.pathExtension.isEmpty ? "m4a" : url.pathExtension
+        let file = store.newMediaFile(for: projectID, ext: ext)
+        guard await sajiloCopyScopedFile(from: url, to: file.url) else {
+            return nil
+        }
+        let seconds = await MediaProbe.duration(of: file.url)
+        guard seconds > 0 else {
+            try? FileManager.default.removeItem(at: file.url)
+            return nil
+        }
+        var title = url.deletingPathExtension().lastPathComponent
+        if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            title = T("My song", "मेरो गीत")
+        }
+        return ImportedSound(fileName: file.fileName, duration: seconds, title: title)
+    }
+
+    private func extractSound(fromVideo item: PhotosPickerItem, projectID: UUID) async -> ImportedSound? {
+        guard let picked = try? await item.loadTransferable(type: SajiloPickedMovie.self) else {
+            return nil
+        }
+        let store = ProjectStore.shared
+        let file = store.newMediaFile(for: projectID, ext: "m4a")
+        do {
+            try await MediaProbe.extractAudio(from: picked.url, to: file.url)
+        } catch {
+            try? FileManager.default.removeItem(at: picked.url)
+            try? FileManager.default.removeItem(at: file.url)
+            return nil
+        }
+        try? FileManager.default.removeItem(at: picked.url)
+        let seconds = await MediaProbe.duration(of: file.url)
+        guard seconds > 0 else {
+            try? FileManager.default.removeItem(at: file.url)
+            return nil
+        }
+        return ImportedSound(fileName: file.fileName, duration: seconds,
+                             title: T("Sound of my video", "मेरो भिडियोको आवाज"))
+    }
+}
+
+extension MediaImporter {
+    /// The words for `LoadingOverlay` while an import runs, for example "Getting your videos ready" and "2 of 5".
+    var progressText: String {
+        guard total > 1 else {
+            return T("Getting your video ready", "तपाईंको भिडियो तयार हुँदैछ")
+        }
+        let current = min(done + 1, total)
+        return T("Getting your videos ready", "तपाईंका भिडियो तयार हुँदैछन्") + "\n"
+            + T("\(current) of \(total)", "\(total) मध्ये \(current)")
+    }
+}
+
+/// The picker and the camera slide away with an animation. Opening the next screen in the middle of
+/// that animation can leave it half shown, so the screens wait a moment first.
+enum HomeImportPacing {
+    static func settle(since started: Date, atLeast seconds: Double = 0.6) async {
+        let left = seconds - Date().timeIntervalSince(started)
+        if left > 0 {
+            try? await Task.sleep(nanoseconds: UInt64(left * 1_000_000_000))
+        }
+    }
+}

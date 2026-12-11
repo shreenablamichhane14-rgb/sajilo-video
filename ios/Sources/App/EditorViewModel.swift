@@ -1,0 +1,606 @@
+import SwiftUI
+import AVFoundation
+import Combine
+
+/// The tools of the editor. Each one opens a panel under the preview.
+enum EditorTool: String, CaseIterable, Identifiable {
+    case magic, template, trim, split, text, music, effects, filter, speed, volume, sticker, adjust, rotate,
+         format, transition, greenScreen, voice, arrange
+    var id: String { rawValue }
+}
+
+/// The playhead, in seconds of the finished video. Its own object so that only the views that
+/// show the time redraw while the video plays. Read it with `@ObservedObject var clock = vm.clock`.
+final class PlaybackClock: ObservableObject {
+    @Published var time: Double = 0
+}
+
+/// Everything the editor screen and its tool panels need: the project, the player, undo, saving.
+/// All changes to the project go through `apply` (or one of the helpers built on it).
+@MainActor
+final class EditorViewModel: ObservableObject {
+    // MARK: What the screens read
+
+    @Published private(set) var project: Project
+    /// Timing of the finished video. Always matches `project`.
+    @Published private(set) var layout: TimelineLayout
+    /// Length of the finished video in seconds.
+    @Published private(set) var duration: Double
+    /// The clip under the playhead. The clip tools (trim, speed, filter ...) work on this one.
+    @Published private(set) var currentClipID: UUID?
+    @Published private(set) var isPlaying = false
+    /// True while the preview is being prepared after a change.
+    @Published private(set) var isBuilding = false
+    @Published private(set) var canUndo = false
+    @Published private(set) var canRedo = false
+    /// Pixel size of the preview picture. Its aspect ratio is the finished video's.
+    @Published private(set) var renderSize: CGSize
+    /// The open tool panel, nil when none.
+    @Published var activeTool: EditorTool?
+    /// The text or sticker being edited (it can be dragged on the preview while its panel is open).
+    @Published var selectedOverlayID: UUID?
+    /// A problem to show in an alert. Set it back to nil when shown.
+    @Published var errorMessage: String?
+
+    let clock = PlaybackClock()
+    let player = AVPlayer()
+    let mediaFolder: URL
+
+    // MARK: Private state
+
+    private var undoStack: [Project] = []
+    private var redoStack: [Project] = []
+    private var coalesceKey: String?
+    private var coalesceAt = Date.distantPast
+    private var rebuildTask: Task<Void, Never>?
+    private var saveTask: Task<Void, Never>?
+    private var generation = 0
+    private var structureKey: String?
+    private var timeObserver: Any?
+    private var endObserver: AnyCancellable?
+    private var isScrubbing = false
+    private var resumeAfterScrub = false
+    private var seekBusy = false
+    private var seekWanted: Double?
+    private var pendingSeek: Double?
+    private var stopAt: Double?
+    private var isShutDown = false
+
+    init(project: Project) {
+        let startLayout = project.layout
+        self.project = project
+        self.layout = startLayout
+        self.duration = startLayout.total
+        self.currentClipID = project.clips.first?.id
+        self.renderSize = project.renderSize(shortSide: RenderOptions.preview.shortSide)
+        self.mediaFolder = ProjectStore.shared.mediaFolder(for: project.id)
+        player.actionAtItemEnd = .pause
+        configureAudioSession()
+        let interval = CMTime(value: 1, timescale: 20)
+        timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
+            let seconds = time.seconds
+            Task { @MainActor [weak self] in
+                self?.tick(seconds)
+            }
+        }
+        scheduleRebuild(delay: 0)
+    }
+
+    /// Sound plays even when the phone's silent switch is on. Call again after recording a voice.
+    func configureAudioSession() {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .moviePlayback, options: [])
+        try? session.setActive(true)
+    }
+
+    // MARK: Current clip
+
+    var currentTime: Double { clock.time }
+
+    var currentClip: Clip? {
+        guard let id = currentClipID else { return nil }
+        return project.clip(id: id)
+    }
+
+    var currentClipIndex: Int? {
+        guard let id = currentClipID else { return nil }
+        return project.clipIndex(id: id)
+    }
+
+    var currentSegment: TimelineSegment? {
+        guard let id = currentClipID else { return nil }
+        return layout.segment(for: id)
+    }
+
+    // MARK: Playing
+
+    func play() {
+        guard player.currentItem != nil, duration > 0 else { return }
+        stopAt = nil
+        if clock.time >= duration - 0.06 { seek(to: 0) }
+        player.play()
+        isPlaying = true
+    }
+
+    /// Plays one stretch of the finished video and stops at its end.
+    func play(from start: Double, to end: Double) {
+        guard player.currentItem != nil, duration > 0 else { return }
+        seek(to: start)
+        stopAt = min(end, duration)
+        player.play()
+        isPlaying = true
+    }
+
+    func pause() {
+        player.pause()
+        stopAt = nil
+        if isPlaying { isPlaying = false }
+    }
+
+    func togglePlay() {
+        if isPlaying { pause() } else { play() }
+    }
+
+    /// Moves the playhead. Exact to the frame.
+    func seek(to seconds: Double) {
+        let t = min(max(seconds, 0), max(duration - 0.02, 0))
+        setClock(t)
+        if isBuilding || player.currentItem == nil { pendingSeek = t }
+        guard player.currentItem != nil else { return }
+        seekWanted = t
+        if !seekBusy { runSeek() }
+    }
+
+    /// Puts the playhead on a clip (just after its incoming transition).
+    func selectClip(_ id: UUID) {
+        guard let seg = layout.segment(for: id) else { return }
+        let t = min(seg.start + seg.transitionIn + 0.01, max(seg.end - 0.02, seg.start))
+        seek(to: t)
+    }
+
+    /// Call when a finger lands on the time slider, `scrub(to:)` while it moves, `endScrub()` when it lifts.
+    func beginScrub() {
+        guard !isScrubbing else { return }
+        isScrubbing = true
+        resumeAfterScrub = isPlaying
+        pause()
+    }
+
+    func scrub(to seconds: Double) { seek(to: seconds) }
+
+    func endScrub() {
+        guard isScrubbing else { return }
+        isScrubbing = false
+        if resumeAfterScrub {
+            resumeAfterScrub = false
+            play()
+        }
+    }
+
+    private func runSeek() {
+        guard let t = seekWanted, player.currentItem != nil else {
+            seekBusy = false
+            return
+        }
+        seekWanted = nil
+        seekBusy = true
+        let time = CMTime(seconds: t, preferredTimescale: 600)
+        player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if self.seekWanted != nil {
+                    self.runSeek()
+                } else {
+                    self.seekBusy = false
+                }
+            }
+        }
+    }
+
+    private func tick(_ seconds: Double) {
+        guard isPlaying, !isScrubbing, !seekBusy, seconds.isFinite else { return }
+        if let stop = stopAt, seconds >= stop {
+            pause()
+            return
+        }
+        setClock(min(max(seconds, 0), duration))
+    }
+
+    private func reachedEnd() {
+        stopAt = nil
+        isPlaying = false
+        setClock(duration)
+    }
+
+    private func setClock(_ t: Double) {
+        if abs(clock.time - t) > 0.0005 { clock.time = t }
+        var id: UUID?
+        if let index = layout.index(at: t), index < project.clips.count {
+            id = project.clips[index].id
+        }
+        if id != currentClipID { currentClipID = id }
+    }
+
+    // MARK: Changing the project
+
+    /// Every change goes through here. It records an undo step, refreshes the preview and saves.
+    /// `coalesce`: calls with the same key less than 1.2 s apart share ONE undo step. Pass a key for
+    /// sliders and drags (for example "volume"), nothing for a single tap.
+    func apply(coalesce key: String? = nil, _ change: (inout Project) -> Void) {
+        var next = project
+        change(&next)
+        next.sanitize()
+        guard next != project else { return }
+        let now = Date()
+        let merge = key != nil && key == coalesceKey && now.timeIntervalSince(coalesceAt) < 1.2
+        // Answering the "What is this video for?" question is not something Undo should bring back:
+        // the step that is kept for Undo already counts as answered.
+        var previous = project
+        if next.startOfferDone { previous.startOfferDone = true }
+        if !merge && previous != next {
+            undoStack.append(previous)
+            if undoStack.count > 60 { undoStack.removeFirst() }
+        }
+        redoStack.removeAll()
+        coalesceKey = key
+        coalesceAt = now
+        commit(next)
+    }
+
+    func undo() {
+        guard let previous = undoStack.popLast() else { return }
+        redoStack.append(project)
+        coalesceKey = nil
+        commit(previous)
+    }
+
+    func redo() {
+        guard let next = redoStack.popLast() else { return }
+        undoStack.append(project)
+        coalesceKey = nil
+        commit(next)
+    }
+
+    private func commit(_ next: Project) {
+        project = next
+        layout = next.layout
+        duration = layout.total
+        canUndo = !undoStack.isEmpty
+        canRedo = !redoStack.isEmpty
+        if let id = selectedOverlayID, !next.overlays.contains(where: { $0.id == id }) {
+            selectedOverlayID = nil
+        }
+        setClock(min(clock.time, duration))
+        scheduleRebuild(delay: 0.12)
+        scheduleSave()
+    }
+
+    // MARK: Clips
+
+    func updateClip(_ id: UUID, coalesce key: String? = nil, _ change: (inout Clip) -> Void) {
+        apply(coalesce: key) { p in
+            guard let i = p.clipIndex(id: id) else { return }
+            change(&p.clips[i])
+        }
+    }
+
+    /// Changes the clip under the playhead.
+    func updateCurrentClip(coalesce key: String? = nil, _ change: (inout Clip) -> Void) {
+        guard let id = currentClipID else { return }
+        updateClip(id, coalesce: key, change)
+    }
+
+    func updateAllClips(coalesce key: String? = nil, _ change: (inout Clip) -> Void) {
+        apply(coalesce: key) { p in
+            for i in p.clips.indices { change(&p.clips[i]) }
+        }
+    }
+
+    /// Adds clips at the end and moves the playhead to the first new one.
+    func appendClips(_ clips: [Clip]) {
+        guard !clips.isEmpty else { return }
+        apply { p in p.clips.append(contentsOf: clips) }
+        selectClip(clips[0].id)
+    }
+
+    /// Cuts the clip under the playhead in two at the playhead. False when the playhead is too
+    /// close to the clip's beginning or end (less than a quarter second).
+    @discardableResult
+    func splitAtPlayhead() -> Bool {
+        guard let clip = currentClip, let seg = layout.segment(for: clip.id),
+              let index = project.clipIndex(id: clip.id) else { return false }
+        let local = clock.time - seg.start
+        guard local > 0.25, seg.duration - local > 0.25 else { return false }
+        var first = clip
+        var second = clip
+        second.id = UUID()
+        switch clip.kind {
+        case .video:
+            let cut = clip.trimStart + local * clip.speed
+            first.trimEnd = cut
+            second.trimStart = cut
+        case .photo:
+            first.photoDuration = local
+            second.photoDuration = seg.duration - local
+        }
+        apply { p in
+            p.clips.replaceSubrange(index...index, with: [first, second])
+        }
+        return true
+    }
+
+    /// Throws away the part of the clip under the playhead that lies before (or after) the playhead.
+    /// False when the playhead is too close to that clip's beginning or end (less than a quarter second).
+    @discardableResult
+    func removePartOfCurrentClip(beforePlayhead: Bool) -> Bool {
+        guard let clip = currentClip, let seg = layout.segment(for: clip.id) else { return false }
+        let local = clock.time - seg.start
+        let rest = seg.duration - local
+        guard local > 0.25, rest > 0.25 else { return false }
+        updateClip(clip.id) { c in
+            switch c.kind {
+            case .video:
+                let cut = c.trimStart + local * c.speed
+                if beforePlayhead {
+                    c.trimStart = cut
+                } else {
+                    c.trimEnd = cut
+                }
+            case .photo:
+                c.photoDuration = beforePlayhead ? rest : local
+            }
+        }
+        if beforePlayhead {
+            selectClip(clip.id)
+        } else if let after = layout.segment(for: clip.id) {
+            seek(to: max(after.end - 0.05, after.start))
+        }
+        return true
+    }
+
+    func deleteClip(_ id: UUID) {
+        guard let index = project.clipIndex(id: id) else { return }
+        apply { p in p.clips.remove(at: index) }
+        if layout.segments.isEmpty {
+            setClock(0)
+        } else {
+            let seg = layout.segments[min(index, layout.segments.count - 1)]
+            seek(to: min(seg.start + seg.transitionIn + 0.01, max(seg.end - 0.02, seg.start)))
+        }
+    }
+
+    /// Puts a copy of the clip right after it.
+    func duplicateClip(_ id: UUID) {
+        guard let index = project.clipIndex(id: id) else { return }
+        var copy = project.clips[index]
+        copy.id = UUID()
+        apply { p in p.clips.insert(copy, at: index + 1) }
+        selectClip(copy.id)
+    }
+
+    /// Moves a clip earlier (-1) or later (+1) in the video.
+    func moveClip(_ id: UUID, by offset: Int) {
+        guard let index = project.clipIndex(id: id) else { return }
+        let target = index + offset
+        guard target >= 0, target < project.clips.count, target != index else { return }
+        apply { p in
+            let clip = p.clips.remove(at: index)
+            p.clips.insert(clip, at: target)
+        }
+        selectClip(id)
+    }
+
+    // MARK: Text and stickers
+
+    func addOverlay(_ overlay: TextOverlay) {
+        apply { p in p.overlays.append(overlay) }
+        selectedOverlayID = overlay.id
+    }
+
+    func updateOverlay(_ id: UUID, coalesce key: String? = nil, _ change: (inout TextOverlay) -> Void) {
+        apply(coalesce: key) { p in
+            guard let i = p.overlays.firstIndex(where: { $0.id == id }) else { return }
+            change(&p.overlays[i])
+        }
+    }
+
+    func deleteOverlay(_ id: UUID) {
+        apply { p in p.overlays.removeAll(where: { $0.id == id }) }
+    }
+
+    // MARK: Sound
+
+    func setMusic(_ track: MusicTrack?) {
+        apply { p in p.music = track }
+    }
+
+    func updateMusic(coalesce key: String? = nil, _ change: (inout MusicTrack) -> Void) {
+        apply(coalesce: key) { p in
+            guard var track = p.music else { return }
+            change(&track)
+            p.music = track
+        }
+    }
+
+    func addVoiceOver(_ voice: VoiceOver) {
+        apply { p in p.voiceOvers.append(voice) }
+    }
+
+    func deleteVoiceOver(_ id: UUID) {
+        apply { p in p.voiceOvers.removeAll(where: { $0.id == id }) }
+    }
+
+    func addSoundEffect(_ effect: SoundEffect) {
+        apply { p in p.soundEffects.append(effect) }
+    }
+
+    func deleteSoundEffect(_ id: UUID) {
+        apply { p in p.soundEffects.removeAll(where: { $0.id == id }) }
+    }
+
+    /// Changes every fun sound at once (for one loudness slider).
+    func updateSoundEffects(coalesce key: String? = nil, _ change: (inout SoundEffect) -> Void) {
+        apply(coalesce: key) { p in
+            for i in p.soundEffects.indices { change(&p.soundEffects[i]) }
+        }
+    }
+
+    // MARK: Tools
+
+    /// The tool used last, so the tool row can come back to the same place.
+    private(set) var lastTool: EditorTool?
+
+    func openTool(_ tool: EditorTool) {
+        pause()
+        lastTool = tool
+        activeTool = tool
+    }
+
+    func closeTool() {
+        activeTool = nil
+        selectedOverlayID = nil
+    }
+
+    // MARK: Saving and closing
+
+    func saveNow() {
+        saveTask?.cancel()
+        ProjectStore.shared.save(project)
+    }
+
+    /// Call once when the editor is left for good (the Home button), never from onDisappear.
+    func shutdown() {
+        guard !isShutDown else { return }
+        isShutDown = true
+        rebuildTask?.cancel()
+        saveTask?.cancel()
+        player.pause()
+        if let observer = timeObserver {
+            player.removeTimeObserver(observer)
+            timeObserver = nil
+        }
+        endObserver = nil
+        player.replaceCurrentItem(with: nil)
+        ProjectStore.shared.save(project)
+        ProjectStore.shared.cleanMedia(for: project)
+    }
+
+    private func scheduleSave() {
+        saveTask?.cancel()
+        saveTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            guard !Task.isCancelled, let self else { return }
+            ProjectStore.shared.save(self.project)
+        }
+    }
+
+    // MARK: Preview
+
+    private func scheduleRebuild(delay: Double) {
+        rebuildTask?.cancel()
+        generation += 1
+        let wanted = generation
+        let snapshot = project
+        let folder = mediaFolder
+        guard !snapshot.clips.isEmpty else {
+            isBuilding = false
+            structureKey = nil
+            endObserver = nil
+            player.replaceCurrentItem(with: nil)
+            if isPlaying { isPlaying = false }
+            return
+        }
+        isBuilding = true
+        rebuildTask = Task { [weak self] in
+            if delay > 0 {
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            }
+            if Task.isCancelled { return }
+            do {
+                let built = try await CompositionBuilder.build(project: snapshot, mediaFolder: folder, options: RenderOptions.preview)
+                guard !Task.isCancelled, let self, wanted == self.generation, !self.isShutDown else { return }
+                self.install(built)
+            } catch {
+                guard !Task.isCancelled, let self, wanted == self.generation, !self.isShutDown else { return }
+                self.isBuilding = false
+                self.errorMessage = T("This video could not be opened.", "यो भिडियो खोल्न सकिएन।")
+            }
+        }
+    }
+
+    private func install(_ built: BuiltComposition) {
+        isBuilding = false
+        if renderSize != built.renderSize { renderSize = built.renderSize }
+        let target = min(pendingSeek ?? clock.time, max(built.duration - 0.03, 0))
+        pendingSeek = nil
+        if let item = player.currentItem, structureKey == built.structureKey {
+            // Same clips and timing: only the look changed. Swap the renderer in place, no flicker.
+            item.videoComposition = built.videoComposition
+            item.audioMix = built.audioMix
+            if !isPlaying { seek(to: target) }
+            return
+        }
+        let resume = isPlaying
+        let item = built.makePlayerItem()
+        structureKey = built.structureKey
+        seekBusy = false
+        seekWanted = nil
+        player.replaceCurrentItem(with: item)
+        endObserver = NotificationCenter.default
+            .publisher(for: .AVPlayerItemDidPlayToEndTime, object: item)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.reachedEnd()
+            }
+        seek(to: target)
+        if resume { player.play() }
+    }
+}
+
+private extension Project {
+    /// Keeps every number inside the range the renderer expects, whatever a panel wrote.
+    mutating func sanitize() {
+        for i in clips.indices {
+            var c = clips[i]
+            c.speed = min(max(c.speed, 0.25), 4)
+            c.volume = min(max(c.volume, 0), 2)
+            c.photoDuration = min(max(c.photoDuration, 0.5), Clip.maxPhotoDuration)
+            c.rotation = ((c.rotation % 4) + 4) % 4
+            c.brightness = min(max(c.brightness, -1), 1)
+            c.contrast = min(max(c.contrast, -1), 1)
+            c.saturation = min(max(c.saturation, -1), 1)
+            c.warmth = min(max(c.warmth, -1), 1)
+            if c.kind == .video {
+                let length = max(c.sourceDuration, 0.1)
+                let minSpan = min(Clip.minPlayDuration * c.speed, length)
+                c.trimStart = min(max(c.trimStart, 0), max(length - minSpan, 0))
+                c.trimEnd = min(max(c.trimEnd, c.trimStart + minSpan), length)
+            }
+            if var key = c.chroma {
+                key.hue = min(max(key.hue, 0), 1)
+                key.strength = min(max(key.strength, 0), 1)
+                c.chroma = key
+            }
+            clips[i] = c
+        }
+        for i in soundEffects.indices {
+            soundEffects[i].volume = min(max(soundEffects[i].volume, 0), 1)
+            soundEffects[i].start = max(soundEffects[i].start, 0)
+        }
+        for i in overlays.indices {
+            overlays[i].x = min(max(overlays[i].x, 0), 1)
+            overlays[i].y = min(max(overlays[i].y, 0), 1)
+            overlays[i].size = min(max(overlays[i].size, 0.02), 0.6)
+            overlays[i].start = max(overlays[i].start, 0)
+        }
+        if var m = music {
+            m.volume = min(max(m.volume, 0), 1)
+            m.startOffset = max(m.startOffset, 0)
+            music = m
+        }
+        for i in voiceOvers.indices {
+            voiceOvers[i].volume = min(max(voiceOvers[i].volume, 0), 2)
+            voiceOvers[i].start = max(voiceOvers[i].start, 0)
+        }
+    }
+}
