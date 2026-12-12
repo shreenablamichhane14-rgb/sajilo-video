@@ -48,7 +48,7 @@ struct StickerPanel: View {
                         placedRow
                     }
                     ProjectPanelLabel(selected == nil
-                        ? T("Choose one", "एउटा रोज्नुहोस्")
+                        ? T("Choose one", "एउटा छान्नुहोस्")
                         : T("Add one more", "अर्को थप्नुहोस्"))
                     LazyVGrid(columns: columns, spacing: 10) {
                         ForEach(Array(StickerPanelCatalog.all.enumerated()), id: \.offset) { pair in
@@ -72,7 +72,7 @@ struct StickerPanel: View {
             HStack(spacing: 12) {
                 Text(sticker.text)
                     .font(.system(size: 40))
-                ProjectPanelLabel(T("Drag it on the video to move it.", "सार्न भिडियोमा औंलाले तान्नुहोस्।"))
+                ProjectPanelLabel(T("Drag it on the video to move it.", "सार्न भिडियोमा औँलाले तान्नुहोस्।"))
             }
 
             HStack(spacing: 12) {
@@ -103,7 +103,7 @@ struct StickerPanel: View {
                     }
                 }
             } else {
-                BigButton(T("Delete", "हटाउनुहोस्"), icon: "trash", kind: .danger, id: "sticker.delete") {
+                QuietDangerButton(T("Delete", "हटाउनुहोस्"), icon: "trash", id: "sticker.delete") {
                     askDelete = true
                 }
             }

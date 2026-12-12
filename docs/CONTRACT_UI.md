@@ -29,6 +29,21 @@ share with family. If she is ever unsure what to press, the app has failed. So:
 6. Two languages. EVERY visible string goes through `T("English", "नेपाली")`. Nepali: simple, warm,
    everyday spoken words in Devanagari with polite "-नुहोस्" forms, the way one would explain it to one's
    mother; keep words she already uses for the phone ("भिडियो", "फोटो", "सेभ"). Numbers stay as 0-9.
+   The glossary (2026-12-12, after the wording review: one thing has one word on every screen):
+   Undo फिर्ता; Redo फेरि; Play चलाउनुहोस्; Stop रोक्नुहोस्; Listen सुन्नुहोस्; Done भयो; Finished सकियो;
+   Back फर्कनुहोस्; Close बन्द गर्नुहोस्; OK हुन्छ; Try again फेरि गर्नुहोस्; Save सेभ; Share पठाउनुहोस्;
+   Photos ग्यालरी; Record a video भिडियो खिच्नुहोस्; record a voice रेकर्ड, a take रेकर्डिङ; Add थप्नुहोस्;
+   Choose छान्नुहोस्; Press थिच्नुहोस्; Drag तान्नुहोस्; Move सार्नुहोस्; one piece of the video टुक्रा
+   (never भिडियो, which is the whole saved video); part भाग; whole video पूरै भिडियो;
+   Delete (a piece, a recording, a saved video) मेट्नुहोस्; Remove (text, sticker, sound, music) हटाउनुहोस्;
+   earlier अघि or पहिले; later पछि (time is never अगाडि / पछाडि); behind the picture पछाडि;
+   Music गीत; tune धुन; Sound आवाज; My voice मेरो आवाज; loudness आवाज कति ठूलो; Text अक्षर;
+   the picture of the video तस्बिर; a sticker or tile picture चित्र; a slider is "सेतो डल्लो" (what she sees);
+   seconds सेकेन्ड (written out); Styles सजावट; Start सुरु; End अन्त्य; More अरू; Less कम; More (amount) बढी;
+   पर्दा only in हरियो पर्दा. Things said about Undo never use the word फेरि (that is the Redo button).
+   Colour rule: solid red only on a "Yes, delete" answer; a delete that asks first or that Undo takes back is
+   `QuietDangerButton` (grey with red words). Green means done: Done, Save, Finished. Red or orange or green
+   buttons carry black words (`Theme.onAccent`), red words on dark use `Theme.dangerText`.
 7. No dead ends: slow work shows `LoadingOverlay` with words; a failure says what happened and what to press.
 
 ## Swift rules that bite (read twice)
@@ -150,8 +165,8 @@ The clip tools work on `vm.currentClip` (the clip under the playhead); it can be
   text "Text"/"अक्षर" textformat; music "Music"/"गीत" music.note; effects "Fun sounds"/"रमाइलो आवाज" bell.fill; filter "Look"/"रङ" camera.filters;
   speed "Speed"/"गति" speedometer; volume "Sound"/"आवाज" speaker.wave.2.fill; sticker "Sticker"/"स्टिकर"
   face.smiling; adjust "Light"/"उज्यालो" sun.max.fill; rotate "Turn"/"घुमाउने" rotate.right;
-  format "Shape"/"आकार" aspectratio; transition "Blend"/"मिलाउने" square.on.square; greenScreen "Green screen"/"हरियो पर्दा" person.crop.rectangle.fill; voice "My voice"/"मेरो आवाज"
-  mic.fill; arrange "Order"/"क्रम" arrow.left.arrow.right. A button opens its panel with `vm.openTool(_:)`.
+  format "Shape"/"आकार" aspectratio; transition "Blend"/"मिसाउने" square.on.square; greenScreen "Green screen"/"हरियो पर्दा" person.crop.rectangle.fill; voice "My voice"/"मेरो आवाज"
+  mic.fill; arrange "Order"/"अघि पछि" arrow.left.arrow.right. A button opens its panel with `vm.openTool(_:)`.
   Show a hint that the row scrolls (the last visible button is cut off on purpose, or a small arrow).
 - `ToolPanelHost.swift`: `struct ToolPanelHost: View` with `init(vm: EditorViewModel, tool: EditorTool)`: a
   `switch` over every `EditorTool` returning the panel views named in C, D, E and G below (`.effects` is `EffectsPanel`, `.greenScreen` is `GreenScreenPanel`).

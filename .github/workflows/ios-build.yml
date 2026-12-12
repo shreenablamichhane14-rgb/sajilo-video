@@ -16,9 +16,14 @@ on:
         description: "Runner for the simulator tests (macos-latest is Apple silicon; macos-26-intel starts at once when those are short)"
         type: string
         default: "macos-latest"
+      ui_language:
+        description: "Language of the walk-through and its screenshots (en or ne)"
+        type: string
+        default: "en"
 
 concurrency:
-  group: ios-build-${{ github.ref }}-${{ inputs.test_runner }}
+  # One run per branch, runner and language: an English and a Nepali walk-through can run side by side.
+  group: ios-build-${{ github.ref }}-${{ inputs.test_runner }}-${{ inputs.ui_language }}
   cancel-in-progress: true
 
 jobs:
@@ -156,7 +161,8 @@ jobs:
         working-directory: ios
         run: |
           set -o pipefail
-          TEST_RUNNER_SHOTS_DIR="$RUNNER_TEMP/shots" xcodebuild \
+          # xcodebuild hands TEST_RUNNER_ variables to the test with the prefix taken off.
+          TEST_RUNNER_SHOTS_DIR="$RUNNER_TEMP/shots" TEST_RUNNER_UI_LANGUAGE="${{ inputs.ui_language || 'en' }}" xcodebuild \
             -project Sajilo.xcodeproj \
             -scheme Sajilo \
             -destination "id=$UDID" \

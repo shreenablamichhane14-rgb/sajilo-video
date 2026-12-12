@@ -12,7 +12,7 @@ struct VolumePanel: View {
 
     var body: some View {
         PanelScaffold(title: T("Sound", "आवाज"),
-                      hint: T("Make this clip louder or quieter.", "यो भिडियोको आवाज ठूलो वा सानो बनाउनुहोस्।"),
+                      hint: T("Make this clip louder or quieter.", "यो टुक्राको आवाज ठूलो वा सानो बनाउनुहोस्।"),
                       onDone: { vm.closeTool() }) {
             if let clip = vm.currentClip {
                 if clip.kind == .photo {
@@ -38,12 +38,12 @@ struct VolumePanel: View {
         let muted = clip.volume <= 0.001
         let percent = Int((clip.volume * 100).rounded())
         return ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 10) {
                 if saidAll {
-                    ClipPanelNote(T("All clips now have this loudness.", "अब सबै भिडियोको आवाज यस्तै भयो।"),
+                    ClipPanelNote(T("All clips now have this loudness.", "अब सबै टुक्राको आवाज यस्तै भयो।"),
                                   color: Theme.good)
                 }
-                StepSlider(T("Loudness", "आवाज कति"),
+                StepSlider(T("Loudness", "आवाज कति ठूलो"),
                            value: percentBinding(clipID: clip.id),
                            range: 0...200,
                            step: 10,
@@ -62,7 +62,7 @@ struct VolumePanel: View {
                         vm.updateClip(clip.id) { $0.volume = 0 }
                     }
                 }
-                BigButton(T("Same for all clips", "सबै भिडियोमा यस्तै"), icon: "square.on.square",
+                BigButton(T("Same for all clips", "सबै टुक्रामा यस्तै"), icon: "square.on.square",
                           kind: .secondary, id: "volume.all") {
                     let level = clip.volume
                     vm.updateAllClips { $0.volume = level }

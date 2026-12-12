@@ -20,6 +20,8 @@ struct EditorToolbar: View {
     ]
     private static let step: Int = 3
     private static let deleteID: String = "tool.delete"
+    /// The empty spot after the last tool. "More" scrolls to it at the end of the row.
+    private static let rowEndID: String = "tool.row.end"
     /// How many tools stand before Delete: Magic, Styles, Shorten, Cut. Delete then sits beside Cut,
     /// one press of "More" from the start, because taking a piece out is an everyday job.
     private static let toolsBeforeDelete: Int = 4
@@ -33,7 +35,7 @@ struct EditorToolbar: View {
     private static func title(_ tool: EditorTool) -> String {
         switch tool {
         case .magic: return T("Magic", "जादु")
-        case .template: return T("Styles", "शैली")
+        case .template: return T("Styles", "सजावट")
         case .trim: return T("Shorten", "छोटो")
         case .split: return T("Cut", "काट्ने")
         case .text: return T("Text", "अक्षर")
@@ -46,10 +48,10 @@ struct EditorToolbar: View {
         case .adjust: return T("Light", "उज्यालो")
         case .rotate: return T("Turn", "घुमाउने")
         case .format: return T("Shape", "आकार")
-        case .transition: return T("Blend", "मिलाउने")
+        case .transition: return T("Blend", "मिसाउने")
         case .greenScreen: return T("Green screen", "हरियो पर्दा")
         case .voice: return T("My voice", "मेरो आवाज")
-        case .arrange: return T("Order", "क्रम")
+        case .arrange: return T("Order", "अघि पछि")
         }
     }
 
@@ -78,9 +80,18 @@ struct EditorToolbar: View {
 
     var body: some View {
         ScrollViewReader { proxy in
-            HStack(spacing: 6) {
+            HStack(spacing: 10) {
                 ScrollView(.horizontal, showsIndicators: false) {
                     toolRow
+                }
+                // The row fades out at its right end: a part-visible button then reads as
+                // "the row goes on", not as a broken box.
+                .mask {
+                    HStack(spacing: 0) {
+                        Rectangle()
+                        LinearGradient(colors: [Color.black, Color.black.opacity(0)], startPoint: .leading, endPoint: .trailing)
+                            .frame(width: 28)
+                    }
                 }
                 moreButton(proxy)
             }
@@ -103,13 +114,15 @@ struct EditorToolbar: View {
             ForEach(Array(EditorToolbar.order.prefix(EditorToolbar.toolsBeforeDelete))) { tool in
                 toolButton(tool)
             }
-            ToolButton(T("Delete", "मेटाउने"), icon: "trash", tint: Theme.danger, id: "tool.delete") {
+            ToolButton(T("Delete", "मेट्ने"), icon: "trash", tint: Theme.dangerText, id: "tool.delete") {
                 onDelete()
             }
             .id(EditorToolbar.deleteID)
             ForEach(Array(EditorToolbar.order.dropFirst(EditorToolbar.toolsBeforeDelete))) { tool in
                 toolButton(tool)
             }
+            // Room after the last tool, so it stands clear of the fade at the end of the row.
+            Color.clear.frame(width: 22, height: 1).id(EditorToolbar.rowEndID)
         }
         .padding(.horizontal, 12)
     }
@@ -159,8 +172,8 @@ struct EditorToolbar: View {
         page = next
         withAnimation(.easeInOut(duration: 0.3)) {
             if next >= count {
-                // The last tool of the row (Delete now stands near the start, beside Cut).
-                proxy.scrollTo(ids[count - 1], anchor: .trailing)
+                // The end of the row, past the last tool (Delete now stands near the start, beside Cut).
+                proxy.scrollTo(EditorToolbar.rowEndID, anchor: .trailing)
             } else {
                 proxy.scrollTo(ids[next], anchor: .leading)
             }

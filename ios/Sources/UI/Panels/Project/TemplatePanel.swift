@@ -80,7 +80,7 @@ struct TemplatePanel: View {
 
     var body: some View {
         PanelScaffold(
-            title: T("Ready-made styles", "तयारी शैली"),
+            title: T("Ready-made styles", "तयारी सजावट"),
             hint: T("Tap one and I will dress up the whole video.", "एउटा थिच्नुहोस्, म पूरै भिडियो सजाइदिन्छु।"),
             onDone: {
                 vm.closeTool()
@@ -90,7 +90,7 @@ struct TemplatePanel: View {
                 VStack(alignment: .leading, spacing: 14) {
                     grid
                     Text(T("If you do not like it, press Undo at the top. That takes it back.",
-                           "मन परेन भने माथिको \"फिर्ता\" थिच्नुहोस्, पहिलेजस्तै हुन्छ।"))
+                           "मन परेन भने माथिको \"फिर्ता\" थिच्नुहोस्, पहिले जस्तै हुन्छ।"))
                         .font(Theme.bodyFont)
                         .foregroundColor(Theme.textDim)
                         .fixedSize(horizontal: false, vertical: true)
@@ -128,8 +128,8 @@ struct TemplatePanel: View {
                          action: { choose(style) })
         } else {
             TemplateTile(symbol: "🚫",
-                         title: T("No style", "शैली नराख्ने"),
-                         line: T("Takes the ready-made style away", "तयारी शैली हटाउँछ"),
+                         title: T("No style", "सजावट नराख्ने"),
+                         line: T("Takes the ready-made style away", "तयारी सजावट हटाउँछ"),
                          isOn: vm.project.templateID == nil,
                          id: "template.none",
                          action: { chooseNone() })

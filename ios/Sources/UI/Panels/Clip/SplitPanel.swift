@@ -15,7 +15,7 @@ private struct SplitPanelPlace: View {
     }
 
     var body: some View {
-        Text(T("The slider is at ", "स्लाइडर यहाँ छ: ") + TimeText.clock(clock.time))
+        Text(T("The slider is at ", "भिडियो अहिले यहाँ छ: ") + TimeText.clock(clock.time))
             .font(Theme.bodyFont.monospacedDigit())
             .foregroundColor(Theme.text)
             .lineLimit(1)
@@ -34,8 +34,8 @@ struct SplitPanel: View {
 
     var body: some View {
         PanelScaffold(title: T("Cut", "काट्ने"),
-                      hint: T("Move the slider to the place. Then press one of the buttons.",
-                              "स्लाइडरलाई काट्ने ठाउँमा सार्नुहोस्। अनि तलको एउटा बटन थिच्नुहोस्।"),
+                      hint: T("Move the slider to the place. Press a button.",
+                              "माथिको सेतो डल्लो काट्ने ठाउँमा सार्नुहोस्। अनि तलको एउटा बटन थिच्नुहोस्।"),
                       onDone: { vm.closeTool() }) {
             if vm.currentClip == nil {
                 ClipPanelNote(T("There is no video here yet.", "यहाँ अहिले कुनै भिडियो छैन।"))
@@ -52,7 +52,7 @@ struct SplitPanel: View {
                                   icon: "arrow.right.to.line", kind: .primary, id: "split.removeAfter") {
                             remove(before: false)
                         }
-                        BigButton(T("Only cut in two here", "यहाँ दुई टुक्रा मात्र पार्नुहोस्"),
+                        BigButton(T("Only cut in two here", "यहाँ काटेर दुई टुक्रा पार्नुहोस्"),
                                   icon: "scissors", kind: .secondary, id: "split.cut") {
                             cut()
                         }
@@ -69,22 +69,22 @@ struct SplitPanel: View {
             EmptyView()
         case .done:
             ClipPanelNote(T("Now there are two pieces. To remove one, choose it and press Delete.",
-                            "अब दुई टुक्रा भए। एउटा हटाउन, त्यसलाई छानेर मेटाउने बटन थिच्नुहोस्।"),
+                            "अब दुई टुक्रा भए। एउटा मेट्न, त्यसलाई छानेर \"मेट्ने\" बटन थिच्नुहोस्।"),
                           color: Theme.good)
                 .accessibilityIdentifier("split.done")
         case .removedBefore:
             ClipPanelNote(T("The part before is gone. Undo at the top brings it back.",
-                            "अघिको भाग हट्यो। माथिको \"फिर्ता\" थिचे फेरि आउँछ।"),
+                            "अघिको भाग हट्यो। माथिको \"फिर्ता\" थिचे फर्केर आउँछ।"),
                           color: Theme.good)
                 .accessibilityIdentifier("split.removed")
         case .removedAfter:
             ClipPanelNote(T("The part after is gone. Undo at the top brings it back.",
-                            "पछिको भाग हट्यो। माथिको \"फिर्ता\" थिचे फेरि आउँछ।"),
+                            "पछिको भाग हट्यो। माथिको \"फिर्ता\" थिचे फर्केर आउँछ।"),
                           color: Theme.good)
                 .accessibilityIdentifier("split.removed")
         case .tooClose:
             ClipPanelNote(T("This place is too close to the edge. Move the slider a little and press again.",
-                            "यो ठाउँ छेउको धेरै नजिक छ। स्लाइडर अलि सारेर फेरि थिच्नुहोस्।"),
+                            "यो ठाउँ छेउको धेरै नजिक छ। सेतो डल्लो अलि सारेर फेरि थिच्नुहोस्।"),
                           color: Theme.accent)
                 .accessibilityIdentifier("split.tooClose")
         }

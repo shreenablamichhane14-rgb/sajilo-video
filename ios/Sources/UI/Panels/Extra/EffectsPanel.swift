@@ -71,7 +71,7 @@ struct EffectsPanel: View {
     var body: some View {
         PanelScaffold(
             title: T("Fun sounds", "रमाइलो आवाज"),
-            hint: T("Tap a sound to hear it. Then press \"Put it here\" below.",
+            hint: T("Tap a sound, then press \"Put it here\".",
                     "आवाज सुन्न थिच्नुहोस्। अनि तलको \"यहाँ राख्नुहोस्\" थिच्नुहोस्।"),
             onDone: {
                 preview.stop()
@@ -210,7 +210,7 @@ struct EffectsPanel: View {
                         onCancel: { askDeleteID = nil }
                     )
                 }
-                StepSlider(T("How loud", "कति ठूलो आवाज"),
+                StepSlider(T("How loud", "आवाज कति ठूलो"),
                            value: volumeBinding,
                            range: 0...1,
                            step: 0.1,
@@ -292,7 +292,7 @@ struct EffectsPanel: View {
         let time = TimeText.clock(start)
         if movedEarlier {
             addNote = T("\(sound.symbol) \(name) is now on the video at \(time), a little earlier, so all of it is heard before the video ends.",
-                        "\(sound.symbol) \(name) अलि अगाडि, \(time) मा राखियो, ताकि भिडियो सकिनुअघि पूरै सुनियोस्।")
+                        "\(sound.symbol) \(name) अलि पहिले, \(time) मा राखियो। यसो गर्दा भिडियो सकिनुअघि पूरै सुनिन्छ।")
         } else {
             addNote = T("\(sound.symbol) \(name) is now on the video at \(time).",
                         "\(sound.symbol) \(name) अब भिडियोको \(time) मा राखियो।")
@@ -473,11 +473,11 @@ private struct EffectsPanelPlacedRow: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.6)
                     }
-                    .foregroundColor(Theme.text)
+                    .foregroundColor(Theme.dangerText)
                     .padding(.horizontal, 6)
                     .frame(width: 104)
                     .frame(minHeight: Theme.minTap + 4)
-                    .background(Theme.danger)
+                    .background(Theme.cardHi)
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 .buttonStyle(PressScaleStyle())

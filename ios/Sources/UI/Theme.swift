@@ -12,6 +12,8 @@ enum Theme {
     static let accent = Color(red: 1.0, green: 0.62, blue: 0.11)      // main action, selection
     static let good = Color(red: 0.2, green: 0.8, blue: 0.46)         // save, done
     static let danger = Color(red: 0.96, green: 0.32, blue: 0.3)      // delete
+    /// Red words on a dark card or button. Lighter than `danger`, so they can be read.
+    static let dangerText = Color(red: 1.0, green: 0.55, blue: 0.5)
     static let text = Color.white
     static let textDim = Color(white: 0.74)
     static let onAccent = Color.black
@@ -45,7 +47,7 @@ enum TimeText {
 
     /// 4.52 -> "4.5 s"
     static func seconds(_ seconds: Double) -> String {
-        String(format: "%.1f", max(seconds, 0)) + " " + T("s", "से")
+        String(format: "%.1f", max(seconds, 0)) + " " + T("s", "सेकेन्ड")
     }
 }
 
@@ -100,8 +102,8 @@ struct BigButton: View {
 
     private var ink: Color {
         switch kind {
-        case .primary, .good: return Theme.onAccent
-        case .secondary, .danger: return Theme.text
+        case .primary, .good, .danger: return Theme.onAccent
+        case .secondary: return Theme.text
         }
     }
 
@@ -128,7 +130,44 @@ struct BigButton: View {
     }
 }
 
-/// A square tool: an icon with one word under it. Used in the editor's tool row.
+/// A delete button that only asks first or can be undone: grey with red words.
+struct QuietDangerButton: View {
+    let title: String
+    let icon: String?
+    let id: String?
+    let action: () -> Void
+
+    init(_ title: String, icon: String? = "trash", id: String? = nil, action: @escaping () -> Void) {
+        self.title = title
+        self.icon = icon
+        self.id = id
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: { Haptics.tap(); action() }) {
+            HStack(spacing: 12) {
+                if let icon {
+                    Image(systemName: icon).font(.system(size: 26, weight: .bold))
+                }
+                Text(title)
+                    .font(Theme.buttonFont)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.7)
+            }
+            .foregroundColor(Theme.dangerText)
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, minHeight: Theme.minTap + 4)
+            .background(Theme.cardHi)
+            .clipShape(RoundedRectangle(cornerRadius: Theme.corner, style: .continuous))
+        }
+        .buttonStyle(PressScaleStyle())
+        .axID(id)
+    }
+}
+
+/// A square tool: an icon with its name under it, on one or two lines. Used in the editor's tool row.
 struct ToolButton: View {
     let title: String
     let icon: String
@@ -155,8 +194,9 @@ struct ToolButton: View {
                     .frame(height: 32)
                 Text(title)
                     .font(Theme.toolFont)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.85)
             }
             .foregroundColor(isOn ? Theme.onAccent : tint)
             .padding(.horizontal, 4)
@@ -199,7 +239,7 @@ struct ChoiceChip: View {
             }
             .foregroundColor(isSelected ? Theme.onAccent : Theme.text)
             .padding(.horizontal, 16)
-            .frame(minWidth: 64, minHeight: 56)
+            .frame(minWidth: 64, minHeight: Theme.minTap)
             .background(isSelected ? Theme.accent : Theme.cardHi)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
@@ -275,14 +315,14 @@ struct StepSlider: View {
                 }
             }
             HStack(spacing: 10) {
-                RoundIconButton(icon: "minus", label: T("Less", "कम"), size: 52, id: id.map { $0 + ".minus" }) {
+                RoundIconButton(icon: "minus", label: T("Less", "कम"), size: 60, id: id.map { $0 + ".minus" }) {
                     value = max(range.lowerBound, value - step)
                 }
                 Slider(value: $value, in: range, onEditingChanged: onEditingChanged)
                     .tint(Theme.accent)
                     .frame(minHeight: 44)
                     .axID(id)
-                RoundIconButton(icon: "plus", label: T("More", "बढी"), size: 52, id: id.map { $0 + ".plus" }) {
+                RoundIconButton(icon: "plus", label: T("More", "बढी"), size: 60, id: id.map { $0 + ".plus" }) {
                     value = min(range.upperBound, value + step)
                 }
             }
@@ -309,7 +349,8 @@ struct PanelScaffold<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center, spacing: 12) {
+            // From the top: Done starts at the same place in every panel, however long the hint is.
+            HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(Theme.headFont)
@@ -331,7 +372,7 @@ struct PanelScaffold<Content: View>: View {
                     }
                     .foregroundColor(Theme.onAccent)
                     .padding(.horizontal, 18)
-                    .frame(minHeight: 56)
+                    .frame(minHeight: Theme.minTap)
                     .background(Theme.good)
                     .clipShape(Capsule())
                 }
@@ -339,8 +380,15 @@ struct PanelScaffold<Content: View>: View {
                 .accessibilityIdentifier(doneID)
             }
             content()
+                // The last 16 points of a list that scrolls fade into the panel colour: a soft lower
+                // edge says "there is more", a hard cut looks broken. A panel that fits keeps them free.
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    LinearGradient(colors: [Theme.card.opacity(0), Theme.card], startPoint: .top, endPoint: .bottom)
+                        .frame(height: Theme.pad)
+                        .allowsHitTesting(false)
+                }
         }
-        .padding(Theme.pad)
+        .padding([.top, .horizontal], Theme.pad)
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .background(Theme.card)
     }

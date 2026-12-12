@@ -13,8 +13,8 @@ struct TransitionPanel: View {
 
     var body: some View {
         PanelScaffold(
-            title: T("Blend", "मिलाउने"),
-            hint: T("Choose how one clip changes into the next.", "एउटा टुक्राबाट अर्कोमा कसरी जाने, रोज्नुहोस्।"),
+            title: T("Blend", "मिसाउने"),
+            hint: T("Choose how one clip changes into the next.", "एउटा टुक्राबाट अर्कोमा कसरी जाने, छान्नुहोस्।"),
             onDone: {
                 vm.closeTool()
             }
@@ -23,7 +23,7 @@ struct TransitionPanel: View {
                 VStack(alignment: .leading, spacing: 12) {
                     if !hasJoin {
                         Text(T("This needs two clips. Press Done, then Add to put in one more video or photo.",
-                               "यसका लागि दुईवटा टुक्रा चाहिन्छ। \"भयो\" थिचेर अर्को भिडियो वा फोटो थप्नुहोस्।"))
+                               "यसका लागि दुईवटा टुक्रा चाहिन्छ। \"भयो\" थिच्नुहोस्, अनि \"थप्नुहोस्\" थिचेर अर्को भिडियो वा फोटो राख्नुहोस्।"))
                             .font(Theme.bodyFont)
                             .foregroundColor(Theme.accent)
                             .fixedSize(horizontal: false, vertical: true)

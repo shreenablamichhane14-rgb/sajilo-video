@@ -15,7 +15,7 @@ struct AdjustPanel: View {
 
     var body: some View {
         PanelScaffold(title: T("Light and colour", "उज्यालो र रङ"),
-                      hint: T("Move a slider, or press - and +.", "स्लाइडर सार्नुहोस्, वा - र + थिच्नुहोस्।"),
+                      hint: T("Move a slider, or press - and +.", "सेतो डल्लो सार्नुहोस्, वा - र + थिच्नुहोस्।"),
                       onDone: { vm.closeTool() }) {
             if let clip = vm.currentClip {
                 sliders(for: clip)
@@ -33,7 +33,7 @@ struct AdjustPanel: View {
                            range: -1...1, step: 0.1,
                            valueText: valueText(clip.brightness),
                            id: "adjust.brightness")
-                StepSlider(T("Light and dark", "गाढापन"),
+                StepSlider(T("Light and dark", "फिक्का / गाढा"),
                            value: binding(.contrast, clipID: clip.id),
                            range: -1...1, step: 0.1,
                            valueText: valueText(clip.contrast),
@@ -60,7 +60,6 @@ struct AdjustPanel: View {
             }
             .padding(.bottom, 4)
         }
-        .frame(maxHeight: 230)
     }
 
     /// 0.2 -> "+20", -0.5 -> "-50", 0 -> "0"

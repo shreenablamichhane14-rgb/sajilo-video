@@ -19,7 +19,7 @@ struct FormatPanel: View {
     var body: some View {
         PanelScaffold(
             title: T("Shape", "आकार"),
-            hint: T("Choose the shape of the finished video.", "तयार भिडियोको आकार रोज्नुहोस्।"),
+            hint: T("Choose the shape of the finished video.", "तयार भिडियोको आकार छान्नुहोस्।"),
             onDone: {
                 vm.closeTool()
             }
@@ -39,7 +39,7 @@ struct FormatPanel: View {
                     }
 
                     ProjectPanelLabel(T("If the picture does not fill the shape, the empty edges are:",
-                                        "चित्रले आकार नभरेमा खाली किनारा:"))
+                                        "तस्बिरले पूरै ठाउँ भरेन भने छेउमा के राख्ने:"))
                         .padding(.top, 6)
                     HStack(spacing: 10) {
                         ChoiceChip(T("Soft", "धमिलो"), isSelected: vm.project.background == .blur, id: "format.bg.blur") {

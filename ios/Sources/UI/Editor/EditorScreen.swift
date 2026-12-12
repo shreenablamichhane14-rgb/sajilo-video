@@ -28,6 +28,8 @@ struct EditorScreen: View {
     private static let clipTools: [EditorTool] = [
         .trim, .split, .speed, .filter, .volume, .adjust, .rotate, .greenScreen, .arrange
     ]
+    /// The tools where she judges the picture itself. Their panels scroll, so they can give room to a tall video.
+    private static let pictureTools: [EditorTool] = [.adjust, .rotate, .greenScreen]
 
     var body: some View {
         ZStack {
@@ -67,7 +69,7 @@ struct EditorScreen: View {
             })
         }
         .alert(T("Sorry", "माफ गर्नुहोस्"), isPresented: errorShown) {
-            Button(T("OK", "ठिक छ")) {
+            Button(T("OK", "हुन्छ")) {
                 vm.errorMessage = nil
             }
         } message: {
@@ -130,7 +132,7 @@ struct EditorScreen: View {
                 }
                 ToolPanelHost(vm: vm, tool: tool)
                     .frame(maxWidth: .infinity)
-                    .frame(maxHeight: panelLimit(total: total, compact: compact, strip: strip), alignment: .top)
+                    .frame(maxHeight: panelLimit(total: total, compact: compact, strip: strip, tool: tool), alignment: .top)
                     .clipped()
                     .background(Theme.card.ignoresSafeArea(.container, edges: .bottom))
             }
@@ -159,12 +161,14 @@ struct EditorScreen: View {
     }
 
     /// About half the screen, and never so much that the preview drops under its smallest height.
-    private func panelLimit(total: CGFloat, compact: Bool, strip: Bool) -> CGFloat {
+    private func panelLimit(total: CGFloat, compact: Bool, strip: Bool, tool: EditorTool) -> CGFloat {
         var fixed: CGFloat = compact
             ? EditorScreen.topBarHeight
             : EditorScreen.topBarHeight + EditorScreen.transportHeight
         if strip { fixed += EditorScreen.stripHeight }
-        let smallestPreview: CGFloat = compact ? 80 : 150
+        let tall = vm.renderSize.height > vm.renderSize.width * 1.2
+        let roomy = tall && EditorScreen.pictureTools.contains(tool)
+        let smallestPreview: CGFloat = compact ? 80 : (roomy ? 210 : 150)
         let room: CGFloat = total - fixed - smallestPreview
         let half: CGFloat = total * 0.5
         let wanted: CGFloat = min(half, room, 400)
@@ -208,7 +212,7 @@ struct EditorScreen: View {
             HStack(spacing: 8) {
                 Image(systemName: "square.and.arrow.down")
                     .font(.system(size: 22, weight: .bold))
-                Text(T("Save video", "भिडियो सेभ गर्नुहोस्"))
+                Text(T("Save video", "सेभ गर्नुहोस्"))
                     .font(Theme.buttonFont)
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
@@ -223,7 +227,7 @@ struct EditorScreen: View {
         }
         .buttonStyle(PressScaleStyle())
         .disabled(!canSave)
-        .opacity(canSave ? 1 : 0.35)
+        .opacity(canSave ? 1 : 0.5)
         .accessibilityIdentifier("editor.save")
     }
 
@@ -266,17 +270,17 @@ struct EditorScreen: View {
                 Image(systemName: "trash")
                     .font(.system(size: 40, weight: .bold))
                     .foregroundColor(Theme.danger)
-                Text(T("Delete this piece of the video?", "भिडियोको यो टुक्रा मेटाउने हो?"))
+                Text(T("Delete this piece of the video?", "भिडियोको यो टुक्रा मेट्ने हो?"))
                     .font(Theme.headFont)
                     .foregroundColor(Theme.text)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(T("The Undo button at the top brings it back.", "माथिको 'फिर्ता' बटन थिचे यो फेरि आउँछ।"))
+                Text(T("The Undo button at the top brings it back.", "माथिको \"फिर्ता\" थिचे यो फर्केर आउँछ।"))
                     .font(Theme.bodyFont)
                     .foregroundColor(Theme.textDim)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
-                BigButton(T("Yes, delete", "हो, मेटाउनुहोस्"), icon: "trash", kind: .danger, id: "tool.delete.yes") {
+                BigButton(T("Yes, delete", "हो, मेट्नुहोस्"), icon: "trash", kind: .danger, id: "tool.delete.yes") {
                     if let id = vm.currentClipID {
                         vm.deleteClip(id)
                     }
@@ -324,7 +328,7 @@ private struct EditorBarButton: View {
         }
         .buttonStyle(PressScaleStyle())
         .disabled(!enabled)
-        .opacity(enabled ? 1 : 0.35)
+        .opacity(enabled ? 1 : 0.5)
         .accessibilityIdentifier(id)
     }
 }
@@ -399,7 +403,7 @@ private struct EditorScrubber: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            RoundIconButton(icon: "chevron.left", label: T("Back a little", "अलि पछाडि"), size: 52,
+            RoundIconButton(icon: "chevron.left", label: T("Back a little", "अलि अघि"), size: 60,
                             id: "editor.scrubber.minus") {
                 vm.pause()
                 vm.seek(to: clock.time - 0.5)
@@ -414,7 +418,7 @@ private struct EditorScrubber: View {
             .tint(Theme.accent)
             .frame(minHeight: 44)
             .accessibilityIdentifier("editor.scrubber")
-            RoundIconButton(icon: "chevron.right", label: T("Forward a little", "अलि अगाडि"), size: 52,
+            RoundIconButton(icon: "chevron.right", label: T("Forward a little", "अलि पछि"), size: 60,
                             id: "editor.scrubber.plus") {
                 vm.pause()
                 vm.seek(to: clock.time + 0.5)

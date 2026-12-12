@@ -220,7 +220,7 @@ struct VoicePanel: View {
     var body: some View {
         PanelScaffold(
             title: T("My voice", "मेरो आवाज"),
-            hint: T("Press a button below. After 3, 2, 1 talk while the video plays.",
+            hint: T("After 3, 2, 1 talk while the video plays.",
                     "तलको बटन थिच्नुहोस्। 3, 2, 1 पछि भिडियो चल्दै गर्दा बोल्नुहोस्।"),
             onDone: {
                 stopEverything(leaving: true)
@@ -316,7 +316,7 @@ struct VoicePanel: View {
                     .font(.system(size: 22, weight: .bold))
                     .foregroundColor(Theme.danger)
                 Text(T("The microphone is turned off for this app. To allow it: press Open Settings, then turn on Microphone and come back.",
-                       "यो एपलाई माइक चलाउन दिइएको छैन। दिनको लागि: \"सेटिङ खोल्नुहोस्\" थिच्नुहोस्, अनि Microphone खोलिदिनुहोस् र फर्केर आउनुहोस्।"))
+                       "यो एपलाई माइक चलाउन दिइएको छैन। \"सेटिङ खोल्नुहोस्\" थिच्नुहोस्, अनि Microphone खोलिदिनुहोस् र फर्केर आउनुहोस्।"))
                     .font(Theme.bodyFont)
                     .foregroundColor(Theme.text)
                     .fixedSize(horizontal: false, vertical: true)
@@ -630,7 +630,7 @@ struct VoicePanel: View {
         // The video's own sound and the music are loud again there by themselves: only the mix had
         // turned them down under her voice.
         showNote(T("The recording is deleted. Press Undo at the top to bring it back.",
-                   "रेकर्डिङ मेटियो। फेरि ल्याउन माथिको \"फिर्ता\" थिच्नुहोस्।"),
+                   "रेकर्डिङ मेटियो। फर्काउन माथिको \"फिर्ता\" थिच्नुहोस्।"),
                  isProblem: false)
     }
 
@@ -679,7 +679,7 @@ private struct VoiceHugeButton: View {
                     .lineLimit(2)
                     .minimumScaleFactor(0.6)
             }
-            .foregroundColor(Theme.text)
+            .foregroundColor(quiet ? Theme.text : Theme.onAccent)
             .padding(.horizontal, 16)
             .frame(maxWidth: .infinity, minHeight: tall)
             .background(fill)
@@ -710,7 +710,7 @@ private struct VoiceHereButton: View {
 
     private var line: String {
         return T("\(startText) is where the slider is now.",
-                 "\(startText) भनेको अहिले स्लाइडर भएको ठाउँ हो।")
+                 "\(startText) भनेको भिडियो अहिले भएको ठाउँ हो।")
     }
 
     var body: some View {
@@ -804,7 +804,7 @@ private struct VoiceTakeRow: View {
                     .foregroundColor(Theme.accent)
                     .frame(width: 30)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(T("Voice", "आवाज") + " \(index + 1)")
+                    Text(T("Recording", "रेकर्डिङ") + " \(index + 1)")
                         .font(Theme.bodyFont.weight(.semibold))
                         .foregroundColor(Theme.text)
                     Text(detail)
@@ -828,8 +828,8 @@ private struct VoiceTakeRow: View {
                 HStack(spacing: 12) {
                     BigButton(T("Listen", "सुन्नुहोस्"), icon: "play.fill", kind: .secondary, id: "voice.play.\(index)",
                               action: onListen)
-                    BigButton(T("Delete", "मेट्नुहोस्"), icon: "trash", kind: .danger, id: "voice.delete.\(index)",
-                              action: onDelete)
+                    QuietDangerButton(T("Delete", "मेट्नुहोस्"), icon: "trash", id: "voice.delete.\(index)",
+                                      action: onDelete)
                 }
                 .disabled(isLocked)
                 .opacity(isLocked ? 0.5 : 1)

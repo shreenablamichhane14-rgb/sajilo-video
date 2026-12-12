@@ -303,8 +303,16 @@ def focus(win: Any, label: str) -> None:
     raise SideloadError(f"could not bring the {label} window to the front (active window: '{active_title}')")
 
 
+START_FROM_BOTTOM = 56  # Start sits this far above the window's bottom edge (185 of 241 on the plain layout)
+
+
 def click_points(win: Any) -> dict[str, tuple[int, int]]:
-    return {name: (win.left + dx, win.top + dy) for name, (dx, dy) in CLICKS.items()}
+    """The IPA icon and the Apple ID field hang from the top of the window, Start from its bottom:
+    Sideloadly 0.80 grows by a row (616x254) once it shows the remaining App IDs, and Start moves down
+    with it. A click at the old fixed height then lands in the gap above Start and nothing happens."""
+    points = {name: (win.left + dx, win.top + dy) for name, (dx, dy) in CLICKS.items()}
+    points["start"] = (win.left + CLICKS["start"][0], win.top + win.height - START_FROM_BOTTOM)
+    return points
 
 
 def check_geometry(win: Any) -> None:

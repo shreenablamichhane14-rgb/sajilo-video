@@ -11,7 +11,7 @@ struct SpeedPanel: View {
 
     var body: some View {
         PanelScaffold(title: T("Speed", "गति"),
-                      hint: T("Choose how fast this clip plays.", "यो भिडियो कति छिटो चल्ने छान्नुहोस्।"),
+                      hint: T("Choose how fast this clip plays.", "यो टुक्रा कति छिटो चल्ने, छान्नुहोस्।"),
                       onDone: { vm.closeTool() }) {
             if let clip = vm.currentClip {
                 if clip.kind == .photo {
@@ -32,10 +32,12 @@ struct SpeedPanel: View {
                 tile(T("Slow", "बिस्तारै"), icon: "tortoise.fill", speed: 0.5, id: "speed.slow", clip: clip)
                 tile(T("Normal", "सामान्य"), icon: "play.fill", speed: 1, id: "speed.normal", clip: clip)
             }
+            .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 10) {
                 tile(T("Fast", "छिटो"), icon: "hare.fill", speed: 1.5, id: "speed.fast", clip: clip)
                 tile(T("Very fast", "धेरै छिटो"), icon: "hare.fill", speed: 2, id: "speed.faster", clip: clip)
             }
+            .fixedSize(horizontal: false, vertical: true)
             Text(T("Length now: ", "अहिलेको लम्बाइ: ") + TimeText.seconds(clip.playDuration))
                 .font(Theme.bodyFont.monospacedDigit())
                 .foregroundColor(Theme.accent)

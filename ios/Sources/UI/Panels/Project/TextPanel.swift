@@ -204,7 +204,7 @@ struct TextPanel: View {
                     }
                     Spacer(minLength: 0)
                 }
-                ProjectPanelLabel(T("or drag it on the video", "वा भिडियोमा औंलाले तानेर सार्नुहोस्"))
+                ProjectPanelLabel(T("or drag it on the video", "वा भिडियोमा औँलाले तानेर सार्नुहोस्"))
             }
 
             VStack(alignment: .leading, spacing: 8) {
@@ -243,7 +243,7 @@ struct TextPanel: View {
                 }
             }
         } else {
-            BigButton(T("Delete this text", "यो अक्षर हटाउनुहोस्"), icon: "trash", kind: .danger, id: "text.delete") {
+            QuietDangerButton(T("Delete this text", "यो अक्षर हटाउनुहोस्"), icon: "trash", id: "text.delete") {
                 askDelete = true
             }
         }

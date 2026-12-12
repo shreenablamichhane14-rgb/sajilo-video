@@ -13,7 +13,7 @@ enum BuiltInMusicCatalog {
         BuiltInTune(id: "warm", titleEN: "Warm memories", titleNE: "मीठो सम्झना",
                     resource: "tune_warm.m4a", duration: 70,
                     credit: "\"Heartwarming\" by Kevin MacLeod (incompetech.com), shortened. Licensed under Creative Commons Attribution 4.0."),
-        BuiltInTune(id: "festive", titleEN: "Celebration", titleNE: "चाडपर्वको खुशी",
+        BuiltInTune(id: "festive", titleEN: "Celebration", titleNE: "चाडपर्वको खुसी",
                     resource: "tune_festive.m4a", duration: 70,
                     credit: "\"Life of Riley\" by Kevin MacLeod (incompetech.com), shortened. Licensed under Creative Commons Attribution 4.0."),
         BuiltInTune(id: "raga", titleEN: "Sitar and tabla", titleNE: "सितार र तबला",

@@ -94,7 +94,7 @@ struct StartOfferView: View {
 
     private var bottomButtons: some View {
         VStack(spacing: 10) {
-            Text(T("Push the list up to see more.", "अरू हेर्न औंलाले माथि सार्नुहोस्।"))
+            Text(T("Push the list up to see more.", "अरू हेर्न औँलाले माथि सार्नुहोस्।"))
                 .font(Theme.smallFont)
                 .foregroundColor(Theme.textDim)
                 .multilineTextAlignment(.center)
@@ -109,7 +109,7 @@ struct StartOfferView: View {
                 HStack(spacing: 14) {
                     Image(systemName: "wand.and.stars")
                         .font(.system(size: 32, weight: .bold))
-                    Text(T("Just make it nice", "बस, राम्रो बनाइदिनुहोस्"))
+                    Text(T("Just make it nice", "आफैँ राम्रो बनाइदिनुहोस्"))
                         .font(Theme.headFont)
                         .multilineTextAlignment(.center)
                         .lineLimit(2)

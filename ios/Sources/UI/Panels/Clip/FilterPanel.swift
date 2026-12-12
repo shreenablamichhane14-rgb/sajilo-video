@@ -40,9 +40,9 @@ struct FilterPanel: View {
                 .padding(.horizontal, 2)
             }
             if saidAll {
-                ClipPanelNote(T("All clips now have this look.", "अब सबै भिडियोमा यही रङ लाग्यो।"), color: Theme.good)
+                ClipPanelNote(T("All clips now have this look.", "अब सबै टुक्रामा यही रङ लाग्यो।"), color: Theme.good)
             }
-            BigButton(T("Use for all clips", "सबै भिडियोमा लगाउनुहोस्"), icon: "square.on.square",
+            BigButton(T("Use for all clips", "सबै टुक्रामा लगाउनुहोस्"), icon: "square.on.square",
                       kind: .secondary, id: "filter.all") {
                 let look = clip.filter
                 vm.updateAllClips { $0.filter = look }

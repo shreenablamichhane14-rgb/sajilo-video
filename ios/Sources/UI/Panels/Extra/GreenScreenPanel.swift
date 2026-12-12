@@ -83,8 +83,8 @@ struct ExtraPanelHugeButton: View {
 
     private var ink: Color {
         switch kind {
-        case .primary, .good: return Theme.onAccent
-        case .secondary, .danger: return Theme.text
+        case .primary, .good, .danger: return Theme.onAccent
+        case .secondary: return Theme.text
         }
     }
 
@@ -147,7 +147,7 @@ struct GreenScreenPanel: View {
         PanelScaffold(
             title: T("Green screen", "हरियो पर्दा"),
             hint: T("Takes a plain green or blue background away.",
-                    "एउटै रङको हरियो वा नीलो पछाडिको भाग हटाउँछ।"),
+                    "पछाडिको एउटै हरियो वा नीलो रङ हटाउँछ।"),
             onDone: {
                 vm.closeTool()
             }
@@ -347,7 +347,7 @@ struct GreenScreenPanel: View {
                 // So nothing is changed, and the panel says so.
                 guard vm.currentClipID == clipID else { return }
                 note = T("I could not find a plain green or blue background in this picture, so I changed nothing.",
-                         "यसमा एउटै हरियो वा नीलो रङको पछाडिको भाग भेटिएन, त्यसैले मैले केही फेरिनँ।")
+                         "यसको पछाडि एउटै हरियो वा नीलो रङ भेटिएन, त्यसैले मैले केही फेरिनँ।")
                 noteIsProblem = true
                 notFound = true
                 Haptics.warning()
@@ -361,7 +361,7 @@ struct GreenScreenPanel: View {
             }
             if found == nil {
                 note = T("I could not find one plain colour, so I chose green.",
-                         "एउटै रङ भेटिएन, त्यसैले हरियो रोजेँ।")
+                         "एउटै रङ भेटिएन, त्यसैले हरियो छानेँ।")
                 noteIsProblem = true
             } else if firstTime {
                 note = T("I found the colour and took it away. Now choose what to show behind.",

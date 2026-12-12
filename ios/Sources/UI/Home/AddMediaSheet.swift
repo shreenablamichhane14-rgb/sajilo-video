@@ -31,7 +31,7 @@ struct AddMediaSheet: View {
             Theme.bg.ignoresSafeArea()
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    Text(T("Add more", "अझ थप्नुहोस्"))
+                    Text(T("Add more", "अरू थप्नुहोस्"))
                         .font(Theme.titleFont)
                         .foregroundColor(Theme.text)
                         .lineLimit(1)
@@ -174,8 +174,8 @@ struct AddMediaSheet: View {
             let clips = await importer.importRecording(at: url, projectID: projectID)
             await HomeImportPacing.settle(since: started)
             finishImport(clips, picked: 1,
-                         failure: T("The video you recorded could not be opened. Please try once more.",
-                                    "खिचेको भिडियो खोल्न सकिएन। कृपया फेरि एकपटक प्रयास गर्नुहोस्।"),
+                         failure: T("The video you recorded could not be opened. Please record it once more.",
+                                    "खिचेको भिडियो खोल्न सकिएन। फेरि एकपटक खिच्नुहोस्।"),
                          failureDetail: nil)
         }
     }

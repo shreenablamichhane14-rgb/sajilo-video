@@ -189,9 +189,9 @@ struct MusicPanel: View {
                 }
                 Spacer(minLength: 0)
             }
-            StepSlider(T("How loud", "कति ठूलो आवाज"), value: volumeBinding, range: 0...1, step: 0.1,
+            StepSlider(T("How loud", "आवाज कति ठूलो"), value: volumeBinding, range: 0...1, step: 0.1,
                        valueText: volumeText, id: "music.volume")
-            BigButton(T("Remove music", "गीत हटाउनुहोस्"), icon: "trash", kind: .danger, id: "music.remove") {
+            QuietDangerButton(T("Remove music", "गीत हटाउनुहोस्"), icon: "trash", id: "music.remove") {
                 removeMusic()
             }
         }

@@ -141,7 +141,7 @@ struct HomeView: View {
             LoadingOverlay(importer.progressText)
         } else if let target = deleteTarget {
             HomeMessageCard(
-                text: T("Delete \"\(target.name)\" for good?", "\"\(target.name)\" सधैंको लागि मेट्ने हो?"),
+                text: T("Delete \"\(target.name)\" for good?", "\"\(target.name)\" सधैँको लागि मेट्ने हो?"),
                 detail: T("It cannot be brought back. Videos you already saved to Photos stay there.",
                           "मेटेपछि फिर्ता आउँदैन। ग्यालरीमा सेभ भइसकेका भिडियो भने त्यहीँ रहन्छन्।"),
                 primaryTitle: T("No, keep it", "होइन, राख्नुहोस्"),
@@ -230,8 +230,8 @@ struct HomeView: View {
             let clips = await importer.importRecording(at: url, projectID: project.id)
             await HomeImportPacing.settle(since: started)
             finishNewProject(project, clips: clips, picked: 1,
-                             failure: T("The video you recorded could not be opened. Please try once more.",
-                                        "खिचेको भिडियो खोल्न सकिएन। कृपया फेरि एकपटक प्रयास गर्नुहोस्।"),
+                             failure: T("The video you recorded could not be opened. Please record it once more.",
+                                        "खिचेको भिडियो खोल्न सकिएन। फेरि एकपटक खिच्नुहोस्।"),
                              failureDetail: nil)
         }
     }
@@ -461,7 +461,7 @@ private struct HomeProjectCard: View {
                             .font(Theme.buttonFont)
                             .lineLimit(1)
                     }
-                    .foregroundColor(Theme.danger)
+                    .foregroundColor(Theme.dangerText)
                     .padding(.horizontal, 16)
                     .frame(minHeight: Theme.minTap + 4)
                     .background(Theme.cardHi)

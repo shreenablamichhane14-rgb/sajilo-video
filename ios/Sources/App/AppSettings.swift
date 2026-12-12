@@ -26,7 +26,7 @@ final class AppSettings: ObservableObject {
 }
 
 /// The text in the language the person chose. Every word on screen goes through this:
-/// `Text(T("Save video", "भिडियो सेभ गर्नुहोस्"))`.
+/// `Text(T("Save video", "सेभ गर्नुहोस्"))`.
 func T(_ english: String, _ nepali: String) -> String {
     AppSettings.shared.language == .nepali ? nepali : english
 }

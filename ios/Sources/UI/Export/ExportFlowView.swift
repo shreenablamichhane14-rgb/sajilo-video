@@ -248,7 +248,7 @@ struct ExportFlowView: View {
                      "अझै अनुमति छैन। पहिले हरियो बटन थिचेर सेटिङमा अनुमति दिनुहोस्।")
         }
         return T("Press the green button. In Settings press \"Photos\", then \"Add Photos Only\". Then come back here. If this page is gone, press \"Save video\" once more.",
-                 "हरियो बटन थिच्नुहोस्। सेटिङमा \"Photos\" थिच्नुहोस्, अनि \"Add Photos Only\" छान्नुहोस्। त्यसपछि यहाँ फर्कनुहोस्। यो पाना हराएको भए \"भिडियो सेभ गर्नुहोस्\" फेरि एकपटक थिच्नुहोस्।")
+                 "हरियो बटन थिच्नुहोस्। सेटिङमा \"Photos\" थिच्नुहोस्, अनि \"Add Photos Only\" छान्नुहोस्। त्यसपछि यहाँ फर्कनुहोस्। यो पाना हराएको भए \"सेभ गर्नुहोस्\" फेरि एकपटक थिच्नुहोस्।")
     }
 
     private var smallCopyLine: String {
@@ -256,7 +256,7 @@ struct ExportFlowView: View {
             return T("A smaller copy is in Photos too", "सानो कपी पनि ग्यालरीमा सेभ भयो")
         }
         return T("A smaller copy is ready. Press Share to send it.",
-                 "सानो कपी तयार भयो। पठाउन \"पठाउनुहोस्\" थिच्नुहोस्।")
+                 "सानो कपी तयार भयो। अरूलाई दिन \"पठाउनुहोस्\" थिच्नुहोस्।")
     }
 
     private var doneLineColor: Color {
@@ -266,6 +266,13 @@ struct ExportFlowView: View {
     /// "Try again" is the main thing to press when nothing but a retry can help.
     private var saveAgainKind: BigButtonKind {
         photos == .failed ? .good : .secondary
+    }
+
+    /// Green means "done" everywhere in the app, so "Finished" is green once the video is where it
+    /// belongs. While Photos still has to be allowed or tried again, that other button is the green one
+    /// (the help text says "press the green button"), and "Finished" stays grey beside it.
+    private var finishedKind: BigButtonKind {
+        (photos == .refused || photos == .failed) ? .secondary : .good
     }
 
     private var doneStep: some View {
@@ -331,7 +338,7 @@ struct ExportFlowView: View {
             }
             // Gone again once it could not open Photos: the line under the title then says where to look.
             if photos == .saved, !photosAppDidNotOpen, let photosApp = URL(string: "photos-redirect://") {
-                BigButton(T("See it in Photos", "ग्यालरीमा हेर्नुहोस्"), icon: "photo.on.rectangle", kind: .good,
+                BigButton(T("See it in Photos", "ग्यालरीमा हेर्नुहोस्"), icon: "photo.on.rectangle", kind: .secondary,
                           id: "export.openPhotos") {
                     openPhotosApp(photosApp)
                 }
@@ -355,7 +362,7 @@ struct ExportFlowView: View {
                 .buttonStyle(PressScaleStyle())
                 .accessibilityIdentifier("export.share")
             }
-            BigButton(T("Finished", "सकियो"), icon: "checkmark", kind: .secondary, id: "export.done") {
+            BigButton(T("Finished", "सकियो"), icon: "checkmark", kind: finishedKind, id: "export.done") {
                 onFinished()
             }
             if offersSmallCopy {
@@ -376,7 +383,7 @@ struct ExportFlowView: View {
                     Circle().fill(Theme.danger).frame(width: 104, height: 104)
                     Image(systemName: "xmark")
                         .font(.system(size: 50, weight: .bold))
-                        .foregroundColor(Theme.text)
+                        .foregroundColor(Theme.onAccent)
                 }
                 .padding(.top, 20)
                 Text(isExtraCopy

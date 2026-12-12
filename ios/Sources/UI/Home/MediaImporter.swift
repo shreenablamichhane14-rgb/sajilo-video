@@ -350,7 +350,7 @@ enum HomeImportWords {
 
     static var nothingOpenedHelp: String {
         T("Check that the internet is on. Then press \"Choose from Photos\" and try again.",
-          "इन्टरनेट खुलेको छ कि छैन हेर्नुहोस्। अनि \"ग्यालरीबाट छान्नुहोस्\" थिचेर फेरि प्रयास गर्नुहोस्।")
+          "इन्टरनेट खुलेको छ कि छैन हेर्नुहोस्। अनि फेरि \"ग्यालरीबाट छान्नुहोस्\" थिच्नुहोस्।")
     }
 }
 

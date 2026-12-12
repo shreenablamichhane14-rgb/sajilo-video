@@ -14,7 +14,7 @@ struct FilmstripView: View {
     }
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 10) {
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 10) {
@@ -116,7 +116,9 @@ private struct FilmstripCard: View {
         HStack(spacing: 4) {
             Image(systemName: clip.kind == ClipKind.photo ? "photo.on.rectangle" : "video.fill")
                 .font(.system(size: 13, weight: .bold))
-            Text(TimeText.clock(clip.playDuration))
+            // A piece under one second would read "0:00", as if it had no length: it reads "0:01".
+            // (The exact "0.7 seconds" is in the Speed and Shorten panels; here the words would not fit.)
+            Text(TimeText.clock(max(clip.playDuration, 1)))
                 .font(Theme.toolFont.monospacedDigit())
                 .lineLimit(1)
         }

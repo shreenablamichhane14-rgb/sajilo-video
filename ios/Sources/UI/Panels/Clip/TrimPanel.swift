@@ -5,6 +5,8 @@ import UIKit
 // This file also holds two small pieces shared by the clip panels (ClipPanelTile, ClipPanelNote).
 
 /// A large choice that fills the width it is given. The chosen one is orange.
+/// It also fills the height it is given, so the tiles of one row match when one label takes two lines:
+/// the row that holds them must carry `.fixedSize(horizontal: false, vertical: true)`, or they grow.
 struct ClipPanelTile: View {
     let title: String
     let icon: String?
@@ -24,18 +26,19 @@ struct ClipPanelTile: View {
         Button(action: { Haptics.tap(); action() }) {
             VStack(spacing: 6) {
                 if let icon {
-                    Image(systemName: icon).font(.system(size: 26, weight: .bold))
+                    Image(systemName: icon).font(.system(size: 26, weight: .bold)).frame(height: 30)
                 }
                 Text(title)
                     .font(Theme.bodyFont.weight(.semibold))
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
                     .minimumScaleFactor(0.6)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .foregroundColor(isSelected ? Theme.onAccent : Theme.text)
             .padding(.horizontal, 6)
             .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, minHeight: 72)
+            .frame(maxWidth: .infinity, minHeight: 76, maxHeight: .infinity)
             .background(isSelected ? Theme.accent : Theme.cardHi)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
@@ -75,7 +78,7 @@ struct TrimPanel: View {
         if let clip = vm.currentClip, clip.kind == .photo {
             return T("Choose how long this photo stays.", "यो फोटो कति बेर देखिने छान्नुहोस्।")
         }
-        return T("Drag the orange ends, or press - and +.", "सुन्तला रङका छेउ तान्नुहोस्, वा - र + थिच्नुहोस्।")
+        return T("Drag the orange ends, or press - and +.", "सुन्तले रङका छेउ तान्नुहोस्, वा - र + थिच्नुहोस्।")
     }
 
     var body: some View {
@@ -139,6 +142,7 @@ private struct TrimPanelPhotoPart: View {
                     }
                 }
             }
+            .fixedSize(horizontal: false, vertical: true)
             if photoCount > 1 {
                 BigButton(T("Use for all photos", "सबै फोटोमा यही समय राख्नुहोस्"), icon: "square.on.square",
                           kind: .secondary, id: "photo.seconds.all") {
@@ -388,8 +392,8 @@ private struct TrimPanelVideoPart: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
             HStack(spacing: 12) {
-                RoundIconButton(icon: "minus", label: title + " " + T("earlier", "अगाडि"), size: 60, id: minusID, action: minus)
-                RoundIconButton(icon: "plus", label: title + " " + T("later", "पछाडि"), size: 60, id: plusID, action: plus)
+                RoundIconButton(icon: "minus", label: title + " " + T("earlier", "अघि"), size: 60, id: minusID, action: minus)
+                RoundIconButton(icon: "plus", label: title + " " + T("later", "पछि"), size: 60, id: plusID, action: plus)
             }
         }
         .frame(maxWidth: .infinity)

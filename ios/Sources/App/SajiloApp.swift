@@ -7,6 +7,11 @@ struct SajiloApp: App {
     @StateObject private var store = ProjectStore.shared
     @StateObject private var router = AppRouter()
 
+    init() {
+        // The part of a slider that is still to come: the system draws it almost as dark as the screen.
+        UISlider.appearance().maximumTrackTintColor = UIColor(white: 0.45, alpha: 1)
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView()

@@ -259,7 +259,7 @@ struct MoreMusicSheet: View {
         } catch {
             Haptics.warning()
             note = T("I could not put this song on your video. The phone may be full. Please try again.",
-                     "यो गीत भिडियोमा राख्न सकिएन। फोन भरिएको हुन सक्छ। फेरि प्रयास गर्नुहोस्।")
+                     "यो गीत भिडियोमा राख्न सकिएन। फोन भरिएको हुन सक्छ। फेरि एकपटक थिच्नुहोस्।")
             return
         }
         vm.setMusic(MusicTrack(fileName: file.fileName, title: track.title, volume: keptVolume()))

@@ -33,7 +33,7 @@ struct RotatePanel: View {
                         vm.updateClip(clip.id) { $0.mirrored.toggle() }
                     }
                 }
-                Text(T("How it sits on the screen", "पर्दामा कसरी देखाउने"))
+                Text(T("How it sits on the screen", "तस्बिर कसरी देखाउने"))
                     .font(Theme.bodyFont)
                     .foregroundColor(Theme.text)
                     .lineLimit(2)
@@ -43,14 +43,14 @@ struct RotatePanel: View {
                                   isSelected: !clip.fill, id: "rotate.fit") {
                         vm.updateClip(clip.id) { $0.fill = false }
                     }
-                    ClipPanelTile(T("Fill the screen", "पर्दा भर्नुहोस्"), icon: "crop",
+                    ClipPanelTile(T("Fill the screen", "पूरै ठाउँ भर्नुहोस्"), icon: "crop",
                                   isSelected: clip.fill, id: "rotate.fill") {
                         vm.updateClip(clip.id) { $0.fill = true }
                     }
                 }
+                .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.bottom, 4)
         }
-        .frame(maxHeight: 230)
     }
 }

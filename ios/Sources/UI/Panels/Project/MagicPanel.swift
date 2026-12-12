@@ -31,7 +31,7 @@ struct MagicPanel: View {
                         HStack(spacing: 14) {
                             Image(systemName: "wand.and.stars")
                                 .font(.system(size: 36, weight: .bold))
-                            Text(T("Make it beautiful", "राम्रो बनाउनुहोस्"))
+                            Text(T("Make it beautiful", "राम्रो बनाइदिनुहोस्"))
                                 .font(Theme.titleFont)
                                 .multilineTextAlignment(.center)
                                 .lineLimit(2)
@@ -54,7 +54,7 @@ struct MagicPanel: View {
                         MagicPanelLine(icon: "square.on.square",
                                        text: T("A soft change from one clip to the next", "एउटा टुक्राबाट अर्कोमा बिस्तारै जाने"))
                         MagicPanelLine(icon: "music.note",
-                                       text: T("Gentle music behind it", "पछाडि मीठो संगीत"))
+                                       text: T("Gentle music behind it", "पछाडि मीठो धुन"))
                     }
                 }
                 .padding(.bottom, 16)
