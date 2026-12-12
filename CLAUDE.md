@@ -48,6 +48,8 @@ ids or home paths in any committed file, and never commit `build_artifacts/` (it
 | `tools/ci.py` | Waits for a run, prints compiler errors and failed tests, downloads the IPA, logs and screenshots into `build_artifacts/<run>/` (not the runner: see below) |
 | `tools/sideload.py` | Drives Sideloadly on Windows to install an IPA over USB |
 | `tools/phone_test.py` | Runs the tap-through on the real iPhone over USB and pulls its screenshots |
+| `tools/expiry.py` | Reads from the phone when the free signature ends (exit 1 when under 48 hours are left) |
+| `tools/phone_pairing.py` | Makes the one-time remote pairing file an on-phone renewal tool needs (Known Issue 1). Its conversion is tested; the pairing itself has not been run on a phone yet |
 | `tools/make_media.sh`, `make_icon.py`, `make_sfx.py` | How the bundled media, the icon and the launch logo were made |
 | `CREDITS.md` | Licences of the bundled and downloadable music and sounds (Creative Commons Attribution needs them shown; the app shows them under Help) |
 
@@ -61,13 +63,15 @@ There is no Swift compiler on the maintainer's PC: CI is the compiler. The repo 
    (`ui_language` is `en` or `ne`). The concurrency group is the branch plus runner plus language, with
    cancel-in-progress: a second dispatch with the same runner and language cancels the first.
 4. `python tools/sideload.py --ipa build_artifacts/<run>/SajiloVideo-ipa/SajiloVideo.ipa` installs over USB.
-   A free Apple ID signature lasts 7 days; the same bundle id keeps her videos across re-installs. The script's
-   own "installed" line can be wrong: check the version on the phone afterwards.
+   A free Apple ID signature lasts 7 days; the same bundle id keeps her videos across re-installs. The script
+   says INSTALLED only when the phone's own app list shows a new install, and prints the version it read
+   back. `python tools/expiry.py` then shows when the signature ends.
 5. On the phone itself: install the runner IPA of the same run the same way, open a tunnel in an elevated shell
    (`python -m pymobiledevice3 lockdown start-tunnel --script-mode` prints host and port), then
    `python tools/phone_test.py --rsd <host> <port> --keep-awake` (add `--language ne`). The iPhone must be
    unlocked: a locked iPhone refuses every remote launch. The test uses its own "Sample" video, never asks
-   Photos, and leaves no setting behind.
+   Photos, and leaves no setting behind. The runner is an app with its own icon: remove it from the phone
+   after the tests (`python -m pymobiledevice3 apps uninstall <its bundle id>`).
 
 CI runners, as measured:
 - `build` on `macos-26-intel` starts at once and takes 1.5 to 5.5 minutes.
@@ -87,11 +91,18 @@ CI runners, as measured:
 - Plain English in docs, no em-dashes, no emojis in code comments.
 
 ## Recent Changes
-- 2026-12-12, 1.5 "delights and finish": the Home page carries the app's sign and greets her by the time of
-  day with the number of videos she has made; when a video is saved, paper falls once, the tick pops in and a
-  line of praise stands above the title; every second photo steps back instead of coming closer; a style's
-  opening and closing words stand on a soft dark veil and are larger on a wide video.
-- 2026-12-12, 1.4 "fast and smooth" (`3e8b1bd`): the picture follows a slider or a dragged text (a started
+- 2026-12-12: the 7 days were looked into (Known Issue 1). `tools/expiry.py` reads the real end date from
+  the phone; Sideloadly's background helper was seen to renew the app by itself over the cable (forced once:
+  eight minutes, no window, no password); `tools/sideload.py` now prints the version it read back from the
+  phone beside INSTALLED.
+- 2026-12-12, 1.5 "delights and finish" (`72a96ca`): the Home page carries the app's sign and greets her by
+  the time of day with the number of videos she has made; when a video is saved, paper falls once, the tick
+  pops in and a line of praise stands above the title; every second photo steps back instead of coming
+  closer; a style's opening and closing words stand on a soft dark veil and are larger on a wide video.
+  Checked: 96 unit tests and the walk-through in CI, in English (run 48921392684) and in Nepali (run
+  48921439779), and the walk-through on the real phone in both languages, no failure anywhere.
+- 2026-12-12, 1.4 "fast and smooth" (`3e8b1bd`; run 48919063070: 93 unit tests and the walk-through
+  passed): the picture follows a slider or a dragged text (a started
   preview build is never thrown away, a change of look is swapped in place); opened files and drawn texts are
   kept between builds and the next photos are decoded ahead; covers of "My videos" are kept beside each
   project; clip pictures no longer flash grey; three items are fetched at a time; the smaller copy is made
@@ -126,9 +137,27 @@ CI runners, as measured:
   for me" start, the "More music" library.
 
 ## Known Issues / Next Steps
-1. The free signature runs out 7 days after each install. A paid developer account would make it a year (and
-   allow TestFlight). Sideloadly can renew by itself when the phone is on the cable or on the same Wi-Fi as
-   the PC; nothing on the phone alone can extend it.
+1. The free signature runs out 7 days after each install or renewal (`python tools/expiry.py` reads the end
+   date from the phone). The owner's rules, 2026-12-12: no paid routes, and the renewal should happen on the
+   phone itself. What was established that day:
+   - Nothing on the phone can move the date: it sits inside the profile Apple signed. An expired app keeps
+     its videos and installing over it brings them back. Deleting the app icon is the only thing that loses
+     them.
+   - Sideloadly renews by itself. Every install is enrolled, and its background helper (it starts with
+     Windows) signs and installs again from day three whenever it sees the phone on the cable. Proven once
+     by making the install look 100 hours old: renewed in eight minutes, no window, no password. Over Wi-Fi
+     it was not seen working (the PC does not see the phone).
+   - On the phone itself only SideStore can renew with a free Apple ID. Prepared, NOT set up yet. Its usual
+     helper app (LocalDevVPN) left the App Store on 2026-12-10 and building it needs a paid account, so the
+     free way left is the official WireGuard app with SideStore's built-in proxy, which SideStore's own docs
+     call outdated. It also needs a pairing file made once on a computer (`tools/phone_pairing.py`, with
+     pymobiledevice3), a sign-in workaround (SideStore issues 1745 and 1790), and a Shortcuts automation
+     for the weekly refresh. The owner must be at the phone for it: App Store, "Allow VPN", Trust, the
+     Apple ID password.
+   - One free Apple ID cannot have two automatic renewers: SideStore replaces the signing certificate that
+     Sideloadly made. Once SideStore renews, switch Sideloadly's automatic renewal off for this app and keep
+     the PC as the manual rescue.
+   - A web app would never expire (no signature), but it would be another program, not this one.
 2. Not built from the polish review: 52 (the phone's Larger Text setting for the reading lines), 55 (VoiceOver
    names for choices and sliders), 60 (falling paper and flowers inside the birthday and festival videos).
 3. A video that got a voice-over with the build of the first evening has its clips at 0.25 and its music at

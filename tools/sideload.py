@@ -13,7 +13,9 @@ Steps:
   5. Apple ID field -> select all -> type the email
   6. Start -> the password dialog: typed from SIDELOAD_APPLE_PASSWORD if set,
      else YOU TYPE IT; a 2FA code is always typed by a human
-  7. Poll sideloadlydaemon.log and the phone's app list every 10 s (6 min max)
+  7. Poll sideloadlydaemon.log and the phone's app list every 10 s (6 min max).
+     INSTALLED is printed only when the phone's own list shows a new install of
+     our bundle, with the version read back from the phone.
 
   python tools/sideload.py                      # Desktop/SajiloVideo.ipa, Apple ID from SIDELOAD_APPLE_ID
   python tools/sideload.py --ipa X --apple-id Y
@@ -199,6 +201,21 @@ def installed_apps() -> dict[str, tuple[str, str, str]] | None:
             for b, i in apps.items() if b.startswith(BUNDLE_PREFIX) and isinstance(i, dict)}
 
 
+def version_on_phone(bundle: str) -> str:
+    """'1.5 build 6' for a bundle on the phone, '' when the phone did not answer."""
+    res = pmd3("apps", "list")
+    if res is None or res.returncode != 0:
+        return ""
+    try:
+        info = json.loads(res.stdout).get(bundle)
+    except json.JSONDecodeError:
+        return ""
+    if not isinstance(info, dict):
+        return ""
+    short, build = info.get("CFBundleShortVersionString"), info.get("CFBundleVersion")
+    return f"{short} build {build}" if short and build else ""
+
+
 def fresh_install(before: dict[str, tuple[str, str, str]], after: dict[str, tuple[str, str, str]]) -> str | None:
     for bundle, sig in after.items():
         if before.get(bundle) != sig:
@@ -238,7 +255,8 @@ def classify(raw: str) -> tuple[str, str] | None:
     if not msg or any(n in msg for n in NOISE):
         return None
     if msg.startswith("Installed apps on"):
-        return ("installed", "daemon lists the app on the phone") if BUNDLE_PREFIX in msg else None
+        # The helper prints this list every minute, so it is no proof of THIS install.
+        return ("listed", "the helper's list of apps names ours (no proof of this install)") if BUNDLE_PREFIX in msg else None
     if ERROR_RE.search(msg) and "LastError:" not in msg:
         return "error", msg[:200]
     if DONE_RE.search(msg):
@@ -691,7 +709,10 @@ def main() -> int:
         return 130
 
     if ok:
-        say(f"INSTALLED: {detail} is on the phone (screenshots in {ARTIFACTS})")
+        # "ok" means the phone's own app list changed for this bundle; the version is read back as well.
+        version = version_on_phone(detail)
+        say(f"INSTALLED: {detail}{', version ' + version if version else ''} is on the phone "
+            f"(screenshots in {ARTIFACTS})")
         return 0
     say(f"NOT INSTALLED: {detail}")
     say(f"check Sideloadly's log pane and {ARTIFACTS}/sideload-*.png")
