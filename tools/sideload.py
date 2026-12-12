@@ -15,7 +15,7 @@ Steps:
      else YOU TYPE IT; a 2FA code is always typed by a human
   7. Poll sideloadlydaemon.log and the phone's app list every 10 s (6 min max).
      INSTALLED is printed only when the phone's own list shows a new install of
-     our bundle, with the version read back from the phone.
+     the bundle id read from the IPA, with the version read back from the phone.
 
   python tools/sideload.py                      # Desktop/SajiloVideo.ipa, Apple ID from SIDELOAD_APPLE_ID
   python tools/sideload.py --ipa X --apple-id Y
@@ -32,10 +32,12 @@ import argparse
 import ctypes
 import json
 import os
+import plistlib
 import re
 import subprocess
 import sys
 import time
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -93,7 +95,27 @@ def _password_from_env() -> str:
 
 
 DEFAULT_APPLE_ID = _apple_id_from_env()
-BUNDLE_PREFIX = "com.shreehub.sajilo"  # Sideloadly appends the free team id
+DEFAULT_BUNDLE = "com.shreehub.sajilo"  # watched only when the IPA's own bundle id cannot be read
+APP_INFO = re.compile(r"Payload/[^/]+\.app/Info\.plist")
+
+
+def bundle_id_of(ipa: Path) -> str | None:
+    """The bundle id inside an IPA (Payload/<name>.app/Info.plist). None when it cannot be read."""
+    try:
+        with zipfile.ZipFile(ipa) as archive:
+            names = [name for name in archive.namelist() if APP_INFO.fullmatch(name)]
+            if len(names) != 1:
+                return None
+            info = plistlib.loads(archive.read(names[0]))
+    except (OSError, KeyError, ValueError, zipfile.BadZipFile, plistlib.InvalidFileException):
+        return None
+    bundle = info.get("CFBundleIdentifier") if isinstance(info, dict) else None
+    return bundle if isinstance(bundle, str) and bundle.strip() else None
+
+
+def is_watched(bundle: str, watched: str) -> bool:
+    """True for the watched bundle id itself and for it with more segments (Sideloadly appends the free team id)."""
+    return bundle == watched or bundle.startswith(watched + ".")
 
 WINDOW_PREFIX = "Sideloadly!"
 EXPECTED_TITLE = "Sideloadly! v0.60"
@@ -186,8 +208,8 @@ def developer_mode() -> bool | None:
     return True if out == "true" else False if out == "false" else None
 
 
-def installed_apps() -> dict[str, tuple[str, str, str]] | None:
-    """Our bundles on the phone -> (path, sequence, build). All three change on a reinstall.
+def installed_apps(watched: str) -> dict[str, tuple[str, str, str]] | None:
+    """The watched bundles on the phone -> (path, sequence, build). All three change on a reinstall.
 
     None when the phone did not answer (unplugged, or busy mid-install)."""
     res = pmd3("apps", "list")
@@ -198,7 +220,7 @@ def installed_apps() -> dict[str, tuple[str, str, str]] | None:
     except json.JSONDecodeError:
         return None
     return {b: (str(i.get("Path", "")), str(i.get("SequenceNumber", "")), str(i.get("CFBundleVersion", "")))
-            for b, i in apps.items() if b.startswith(BUNDLE_PREFIX) and isinstance(i, dict)}
+            for b, i in apps.items() if is_watched(b, watched) and isinstance(i, dict)}
 
 
 def version_on_phone(bundle: str) -> str:
@@ -249,14 +271,14 @@ class LogTail:
         return chunk.decode("utf-8", errors="replace").splitlines()
 
 
-def classify(raw: str) -> tuple[str, str] | None:
+def classify(raw: str, watched: str = DEFAULT_BUNDLE) -> tuple[str, str] | None:
     """(kind, message) for a daemon log line, None for per-minute noise."""
     msg = STAMP_RE.sub("", raw.rstrip())
     if not msg or any(n in msg for n in NOISE):
         return None
     if msg.startswith("Installed apps on"):
         # The helper prints this list every minute, so it is no proof of THIS install.
-        return ("listed", "the helper's list of apps names ours (no proof of this install)") if BUNDLE_PREFIX in msg else None
+        return ("listed", "the helper's list of apps names ours (no proof of this install)") if watched in msg else None
     if ERROR_RE.search(msg) and "LastError:" not in msg:
         return "error", msg[:200]
     if DONE_RE.search(msg):
@@ -445,7 +467,8 @@ def banner(lines: list[str]) -> None:
     say(rule + "\n")
 
 
-def wait_for_install(tails: list[LogTail], before: dict[str, tuple[str, str, str]]) -> tuple[bool, str]:
+def wait_for_install(tails: list[LogTail], before: dict[str, tuple[str, str, str]],
+                     watched: str) -> tuple[bool, str]:
     started = time.time()
     deadline = started + POLL_MAX
     grace_until: float | None = None
@@ -459,7 +482,7 @@ def wait_for_install(tails: list[LogTail], before: dict[str, tuple[str, str, str
                 known.add(path)
         for tail in tails:
             for line in tail.read_new():
-                kind = classify(line)
+                kind = classify(line, watched)
                 if kind is None:
                     continue
                 what, msg = kind
@@ -469,7 +492,7 @@ def wait_for_install(tails: list[LogTail], before: dict[str, tuple[str, str, str
                     grace_until = grace_until or time.time() + GRACE
                 elif what == "done":
                     grace_until = grace_until or time.time() + GRACE
-        apps = installed_apps()
+        apps = installed_apps(watched)
         if apps is None:
             say(f"[{elapsed(started)}] phone did not answer 'apps list' (busy installing, or unplugged)")
         else:
@@ -487,12 +510,12 @@ def wait_for_install(tails: list[LogTail], before: dict[str, tuple[str, str, str
         time.sleep(POLL_EVERY)
 
 
-def install(win: Any, ipa: Path, apple_id: str) -> tuple[bool, str]:
+def install(win: Any, ipa: Path, apple_id: str, watched: str) -> tuple[bool, str]:
     points = click_points(win)
-    before = installed_apps()
+    before = installed_apps(watched)
     if before is None:
         raise SideloadError("phone did not answer 'apps list'; unlock it and check the cable")
-    say(f"installed before: {', '.join(before) if before else 'none'}")
+    say(f"watching the phone for {watched}*; installed before: {', '.join(before) if before else 'none'}")
     tails = [LogTail.at_end(p) for p in LOG_CANDIDATES if p.exists()]
     say("tailing: " + (", ".join(str(t.path) for t in tails) if tails else "no daemon log yet"))
 
@@ -567,7 +590,7 @@ def install(win: Any, ipa: Path, apple_id: str) -> tuple[bool, str]:
         winsound.MessageBeep(winsound.MB_ICONASTERISK)
     except Exception:
         pass
-    ok, detail = wait_for_install(tails, before)
+    ok, detail = wait_for_install(tails, before, watched)
     shot("06-result")
     return ok, detail
 
@@ -623,7 +646,7 @@ def preflight(ipa: Path, dry_run: bool) -> None:
         say(f"ipa: {ipa} ({ipa.stat().st_size // 1024} KB)")
 
 
-def dry_run_report(win: Any, ipa: Path, apple_id: str) -> None:
+def dry_run_report(win: Any, ipa: Path, apple_id: str, watched: str) -> None:
     active = gw.getActiveWindow()
     say("\n--- dry run: detected windows ---")
     say(f"Sideloadly: '{win.title}' at ({win.left},{win.top}) {win.width}x{win.height} "
@@ -642,16 +665,16 @@ def dry_run_report(win: Any, ipa: Path, apple_id: str) -> None:
     say(f"5. screenshot, click Start at {points['start']}, wait up to {AUTH_WAIT}s for the password dialog")
     say("6. restore the terminal (no focus); if SIDELOAD_APPLE_PASSWORD is set and the password dialog "
         f"has focus, type it and press Enter ({'set' if _password_from_env() else 'not set'}); beep, banner")
-    say(f"7. poll every {POLL_EVERY}s for {POLL_MAX // 60} min: daemon log lines + 'apps list' for a new {BUNDLE_PREFIX}*")
+    say(f"7. poll every {POLL_EVERY}s for {POLL_MAX // 60} min: daemon log lines + 'apps list' for a new {watched}*")
     say("\n--- dry run: daemon log candidates ---")
     for p in LOG_CANDIDATES:
         say(f"{'exists' if p.exists() else 'absent'}  {p}" + (f"  ({p.stat().st_size // 1024} KB)" if p.exists() else ""))
-    apps = installed_apps()
+    apps = installed_apps(watched)
     say("\n--- dry run: app snapshot ---")
     if apps is None:
         say("phone did not answer 'apps list'")
     elif not apps:
-        say(f"no {BUNDLE_PREFIX}* on the phone (first install)")
+        say(f"no {watched}* on the phone (first install)")
     else:
         for b, (path, seq, build) in apps.items():
             say(f"{b}  build {build}  seq {seq}  {path}")
@@ -682,15 +705,21 @@ def main() -> int:
     pyautogui.PAUSE = 0.3
 
     ipa = args.ipa.expanduser().resolve()
+    # Watch the phone for the app that is really inside the IPA. A fixed id made an install of any
+    # other app end in "NOT INSTALLED" although it was on the phone.
+    read_id = bundle_id_of(ipa)
+    watched = read_id or DEFAULT_BUNDLE
     try:
         preflight(ipa, args.dry_run)
+        if ipa.is_file() and read_id is None:
+            say(f"note: could not read the bundle id inside the IPA; watching for {DEFAULT_BUNDLE}* instead")
         win = find_sideloadly()
         if win is None:
             win = launch_sideloadly()
         else:
             say(f"Sideloadly already running: '{win.title}'")
         if args.dry_run:
-            dry_run_report(win, ipa, args.apple_id)
+            dry_run_report(win, ipa, args.apple_id, watched)
             check_geometry(win)  # after the report, so a resized window still gets its rectangle printed
             say("geometry OK")
             return 0
@@ -700,7 +729,7 @@ def main() -> int:
             win = find_sideloadly() or win
         check_geometry(win)
         set_shot_region(win)
-        ok, detail = install(win, ipa, args.apple_id)
+        ok, detail = install(win, ipa, args.apple_id, watched)
     except SideloadError as exc:
         say(f"FAILED: {exc}")
         return 2

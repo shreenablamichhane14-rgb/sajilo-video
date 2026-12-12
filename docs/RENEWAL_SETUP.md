@@ -9,15 +9,17 @@ minutes: five on the PC, ten with the phone's owner, five for the proof.
 | Part | State on 2026-12-12 |
 |---|---|
 | Steps 1 to 6: SideStore signs, installs and renews on the phone, cable out | Proven (see "The proof") |
-| Step 7: the daily automation with the phone locked | Set-up given to the owner, not yet seen working |
-| Step 8: WireGuard switches itself on | Not set yet |
+| Step 7: the automation renews with the phone locked and the cable out | Proven (see "The proof") |
+| Step 8: WireGuard switches itself on | Set: WireGuard's first page shows "On-Demand" under the tunnel |
 | A renewal on a later day with nobody touching the phone | Not yet seen |
 
 ## Say this to the owner first
 - The app will still say "expires in 7 days". A free signature never lasts longer. What changes is who
-  renews it: until now only a PC over the cable, from now on the phone itself, every day.
-- Their part: install one free app from the App Store, allow a VPN once, type the Apple ID password once
-  on the phone and one six-digit code (a second code on the PC), and about fifteen taps.
+  renews it: until now only a PC over the cable, from now on the phone itself, every time it goes on or
+  off the charger.
+- Their part: install one free app from the App Store (two if Apple's Shortcuts app was removed from the
+  phone), allow a VPN once, type the Apple ID password once on the phone and one six-digit code (a second
+  code on the PC), and about twenty taps.
 - What can go wrong is listed under "Traps". Each one has a way round it.
 
 ## The parts and why each is there
@@ -27,7 +29,7 @@ minutes: five on the PC, ten with the phone's owner, five for the proof.
 | WireGuard (the official app, free, App Store; icon: a white dragon on dark red) with SideStore's built-in proxy | A loopback tunnel: through it SideStore reaches the phone's own install service. SideStore's usual helper app left the App Store on 2026-12-10 |
 | A remote pairing file | Lets SideStore talk to the phone as a trusted computer would. Made once on a PC: `tools/phone_pairing.py` |
 | iloader 2.4.3 (SideStore's own installer for the PC) | Puts SideStore on the phone with the App Group it needs, and makes the signing certificate |
-| A Shortcuts automation | Runs SideStore's "Refresh All Apps" every day |
+| Apple's Shortcuts app with one automation | Runs SideStore's "Refresh All Apps" every time the phone goes on or off the charger. The app can be missing: it is one of Apple's apps that an owner can remove |
 
 **The rule that shapes everything: one free Apple ID holds exactly one development certificate** (Apple
 error 7460 otherwise). Use ONE signing program on the PC for that Apple ID: iloader. It packs its
@@ -37,22 +39,26 @@ certificate.
 
 ## Step 0: on the PC, before the owner touches anything (5 minutes)
 1. Phone on the cable, unlocked, Developer Mode on. `python tools/expiry.py` must answer.
-2. Check every server the route needs. A dead one costs the owner a two-minute wait and a failed sign-in:
+2. Check that every app the owner will be asked to open is on the phone, Apple's own included:
+   `python ~/.claude/tools/iphone/phone.py has com.apple.shortcuts`. The first set-up lost 50 minutes to
+   steps written for a Shortcuts app that had been removed from the phone.
+3. Check every server the route needs. A dead one costs the owner a two-minute wait and a failed sign-in:
    ```
    curl -s -m 15 -o /dev/null -w "%{http_code} %{time_total}s\n" https://ani.sidestore.io/v3/client_info
    curl -s -m 15 -o /dev/null -w "%{http_code} %{time_total}s\n" https://mac-ani.jkcoxson.com/v3/client_info
    curl -s -m 15 -o /dev/null -w "%{http_code} %{time_total}s\n" https://zzz.haus/oda.json
    curl -s -m 15 -o /dev/null -w "%{http_code} %{time_total}s\n" https://servers.sidestore.io/servers.json
    ```
-   The third one serves SideStore's On-Device Anisette. If it does not answer, plan to switch that
-   setting off (step 4).
-3. `python tools/phone_pairing.py --out <a folder outside the repo>` makes the pairing file, with no
+   The first one is the server the phone will ask at every renewal (see "The helper server"). The third
+   one serves SideStore's On-Device Anisette. If it does not answer, plan to switch that setting off
+   (step 4).
+4. `python tools/phone_pairing.py --out <a folder outside the repo>` makes the pairing file, with no
    question on the phone. `--check-network` tries it over the phone's network port.
-4. Start iloader, sign in with the Apple ID (a code goes to the owner's trusted devices: tell them
+5. Start iloader, sign in with the Apple ID (a code goes to the owner's trusted devices: tell them
    before pressing Login), choose the phone, install SideStore (nightly). If it says "Maximum
    certificates reached", another tool made a certificate earlier: "Replace it", then every app that
    tool signed must be signed again (iloader's "Import IPA", or step 5 on the phone).
-5. Put the files where the phone's file picker will show them, in SideStore's own folder:
+6. Put the files where the phone's file picker will show them, in SideStore's own folder:
    ```
    python ~/.claude/tools/iphone/phone.py push com.SideStore.SideStore <pairing file> /Documents/PairingFile_RemoteRP.plist
    python ~/.claude/tools/iphone/phone.py push com.SideStore.SideStore SideStore.conf /Documents/SideStore.conf
@@ -63,7 +69,7 @@ certificate.
    Endpoint `127.0.0.1:51820`). `sidestore-client.json` holds `clientInfo` and `userAgent` from the
    live answer of `https://mac-ani.jkcoxson.com/v3/client_info` (a "Mac OS X" label; SideStore issues
    1745 and 1790 say Apple refuses the label this build sends by itself).
-6. Start following SideStore's log, so nobody has to be asked how a step went:
+7. Start following SideStore's log, so nobody has to be asked how a step went:
    `python ~/.claude/tools/iphone/phone.py logs com.SideStore.SideStore --until "<what the next step logs>" --since-now`
 
 ## Steps 1 to 6: on the phone, with the owner (10 minutes)
@@ -92,45 +98,96 @@ Give the steps one block at a time, as the last thing in the message, and read t
    `python tools/expiry.py` must show a signing time from while the cable was out.
 
 ## Steps 7 and 8: so that nobody has to press anything
-7. **The daily automation.** Shortcuts > Automation > + > Time of Day > pick a time, Daily > Run
-   Immediately (not "Run After Confirmation"), "Notify When Run" off > Next > New Blank Automation >
-   search "Refresh" > "Refresh All Apps" (SideStore's icon) > Done. The action renews every app each
-   time, SideStore last; it works 27 seconds in the background and then asks to go on in the app. A
-   renewal takes about 4 seconds when the tunnel is up.
-   Test it: set the time five minutes ahead, lock the phone, pull the cable, wait, plug in, then
-   `python ~/.claude/tools/iphone/phone.py profiles --after <UTC time before the cable came out>`.
+7. **The automation.** If the Shortcuts app is not on the phone (step 0): App Store > Shortcuts (by
+   Apple) > the cloud or Get. Then Shortcuts > Automation (bottom) > New Automation (or the + at the top
+   right) > Charger > tick both "Is Connected" and "Is Disconnected" > Run Immediately (not "Run After
+   Confirmation") > Next > New Blank Automation > search "Refresh" > "Refresh All Apps" (SideStore's
+   icon) > Done. From then on every plug and unplug of the charger renews every app, SideStore last.
+   Test it at once, pulling the cable is the trigger:
+   - on the PC, `python ~/.claude/tools/iphone/phone.py lock-events` (it prints the time the phone
+     locks and ends when the cable goes) and note the UTC time;
+   - the owner presses the side button, pulls the cable, counts to 20 and plugs it in again;
+   - `python ~/.claude/tools/iphone/phone.py profiles --after <that UTC time>` shows the new profiles,
+     and SideStore's log shows `BackgroundRefreshAppsOperation` with `Execution SUCCESS` for each app.
+   A second automation with "Time of Day" can be added the same way. It was not tried here.
 8. **WireGuard on by itself.** WireGuard > the tunnel > Edit > On-Demand Activation: Cellular on,
-   Wi-Fi on > Save. The tunnel only carries the address 10.7.0.1, so nothing else on the phone goes
-   through it. Only one VPN can be on at a time on an iPhone: another VPN app would switch it off.
+   Wi-Fi on > Save. WireGuard's first page then shows "On-Demand" under the tunnel's name. The tunnel
+   only carries the address 10.7.0.1, so nothing else on the phone goes through it. Only one VPN can be
+   on at a time on an iPhone: another VPN app would switch it off.
 
-## The proof (2026-12-12)
+## The proof (2026-12-12, times on the PC's clock)
 - 11:31 sign-in on the phone accepted, certificate taken from the bundle, no revoke question.
 - 11:33 SideStore installed the app in place: found the existing App ID, new profile, signed,
   installed in 4 seconds.
 - 11:36:12 cable out. 11:36:22 "Refresh All": the app renewed at 11:36:25, SideStore at 11:36:26.
   11:36:42 cable in. `tools/expiry.py`: signed 11:36, ends seven days later.
+- 12:46:37 cable pulled: the automation started "Refresh All Apps" in the background and both apps were
+  renewed at 12:46:49 (12.6 seconds), cable out. 12:47:01 cable in: it ran again (13.7 seconds).
+- 12:56:39 the phone locked (recorded from the PC). 12:56:42 cable pulled: both apps renewed by
+  12:56:48 (5.7 seconds) with the phone locked and the cable out; the new profiles carry the time
+  12:56:47. 12:57:02 cable in: SideStore started from nothing and renewed both again (15.3 seconds).
+
+## The helper server: what a renewal needs from it
+Read in the source of this build (SideSign `752d1ef`, AnisetteKit `db8b410`) and measured on 2026-12-12.
+- Every renewal asks a helper ("anisette") server once and reuses the answer for 30 seconds.
+- It asks the server it used last, `ani.sidestore.io` after a first sign-in. The request gives up after
+  15 seconds, then tries an old-style request on the same server for up to 15 more, and only then moves
+  down its list of 22.
+- The phone keeps its own sign-in identity (a small blob made at the first sign-in, through that server)
+  and sends it along. A server that cannot use it answers "not provisioned" and SideStore moves on. It
+  does not make a new identity by itself. Whether any other server on the list can use the blob was not
+  tested (that would mean sending the blob to servers run by strangers), so do not count on the list
+  when the first server is down.
+- That day, asked from the PC, the first five names on the list and `ani.npeg.us` answered with the same
+  timings, as one machine would: nothing within 15 seconds around 12:20, 11 to 17 seconds until 12:36,
+  8.5 seconds at 13:06. Asked by the phone, the same server took 21 seconds at the sign-in and 0.6 to
+  2 seconds at each of the four renewals. `mac-ani.jkcoxson.com` and `ani.jkcoxson.com` run the same
+  server program and answered the PC in one to two seconds all day. Most of the others run a different
+  server program.
+- A background run has 27 seconds in all (next section), so when the first server is silent the run ends
+  before a second server is asked.
+- So a renewal fails at a moment when that one machine is slow, and works at the next try. Changing
+  the server by hand (SideStore > Settings > Anisette Servers) was NOT tried. If the new server cannot
+  use the blob, a new identity is needed, and that means signing in again with a six-digit code, with
+  the owner present.
+
+## How long a renewal takes
+The Shortcuts action may work 27 seconds in the background. Then it asks to go on in the app, which
+nobody answers on a locked phone. Measured on 2026-12-12:
+
+| Case | Time |
+|---|---|
+| SideStore still in memory, everything fast | 5.7 s |
+| The same, Apple's servers slower | 12.6 s and 13.7 s |
+| SideStore started from nothing 15 seconds after its last run | 15.3 s, of which 9.8 s waiting for WireGuard to renew its session |
+
+A helper answer slower than about ten seconds on top of a start from nothing passes the 27 seconds. What
+becomes of such a run on a locked phone was not seen: count it as lost. The next plug or unplug tries
+again.
 
 ## Traps (each one cost real time once)
 | What you see | Why | What to do |
 |---|---|---|
+| The owner cannot find the app a step names | It is not on the phone. Apple's own apps (Shortcuts) can be removed | Check with `phone.py has <bundle id>` before giving the step |
 | SideStore opens and says its database cannot start | It was installed by a tool that signs without the App Group (Sideloadly does) | Install it with iloader |
 | "You already have a current iOS Development certificate" (7460), or "Maximum certificates reached" | One certificate per free Apple ID | One signing program per Apple ID; replace, then sign everything again |
 | A second "Pairing File" alert right after the import | Left over from the app's start | Cancel |
 | "ADVANCED SETTINGS" cannot be found | It is the last block of SideStore's own Settings tab, below CREDITS and BETA TESTING | Scroll to the end |
 | Sign-in spins for two minutes, then "Failed to Sign In ... -1001" | The On-Device Anisette server did not answer; nothing reached Apple, the password is fine | Switch On-Device Anisette off, sign in again |
-| Renewals fail on the helper server later | SideStore walks a list of 22 servers from the first one and remembers the one that answered | ADVANCED SETTINGS > Anisette Servers > tap `jkcoxson` |
+| A renewal fails on a day when the helper server is slow or down | The request gives up after 15 seconds, and the stored identity may only work on the server that made it (see "The helper server") | Nothing: the next plug or unplug tries again. Do not switch the server without the owner present |
 | A block DIAGNOSTICS > Developer Options at the end of Settings ("Delete Database", "Clear Keychain Items") | This nightly switches it on at every start | Never tap anything there. It cannot be hidden |
-| A refresh fails in the first seconds after SideStore restarted | WireGuard still talks in the old session; SideStore's check waits 10 seconds, WireGuard renews its session after about 15 | Wait a minute, refresh again |
+| A refresh fails when SideStore started from nothing less than three minutes after its last run | WireGuard still talks in the session of the old process and renews it after about 10 to 15 seconds; SideStore's check gives up at 10 (on 2026-12-12 it passed once with a quarter of a second to spare and failed once) | Nothing: the next try works. In daily use two triggers are hours apart |
+| The PC's watcher says "cable out" although nobody pulled it, or misses a short pull | One empty answer from the PC's USB service while other commands used the phone; slow readings | `phone.py wait-cable` counts two clean readings in a row and reads every second or two |
 | The laptop "pressed" a button and nothing happened; a setting written into the app's preferences file came back | Remote presses do not reach a sideloaded app; the phone keeps its own copy of an app's preferences | The owner taps; files go in through the app's own import |
 
 ## What renewal depends on from now on
 1. WireGuard's tunnel is on (step 8 keeps it on).
-2. A helper ("anisette") server answers. SideStore's own was down for part of the set-up morning.
+2. SideStore's helper server answers within 15 seconds at that moment (see "The helper server").
 3. Apple accepts the stored sign-in without asking for a new code.
-4. The automation fires and the phone has internet at that time.
-5. SideStore and WireGuard stay on the phone. Removing either stops the renewals.
+4. The automation fires and the phone has internet at that moment.
+5. SideStore, WireGuard and Shortcuts stay on the phone. Removing any of them stops the renewals.
 
-Seven days must pass with every daily try failing before the app stops opening.
+Seven days must pass with every try failing before the app stops opening.
 
 ## If it has stopped
 - Still within the 7 days: open WireGuard and switch the tunnel on, open SideStore > My Apps >
@@ -142,6 +199,8 @@ Seven days must pass with every daily try failing before the app stops opening.
 
 ## Sources
 - SideStore: https://github.com/SideStore/SideStore (releases, issues 1237, 1745, 1790, 1816)
+- SideSign, the signing library inside it: https://github.com/SideStore/SideSign
+- AnisetteKit, its helper-server client: https://github.com/mahee96/AnisetteKit
 - iloader: https://github.com/nab138/iloader
 - minimuxer: https://github.com/SideStore/minimuxer
 - The helper server list: https://servers.sidestore.io/servers.json

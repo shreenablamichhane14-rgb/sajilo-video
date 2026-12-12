@@ -29,16 +29,17 @@ ids or home paths in any committed file, and never commit `build_artifacts/` (it
   phone (`tools/phone_test.py`).
 - Not verified by anything automatic: the camera, the Photos picker, the microphone, "More music" downloads
   (no network in tests), behaviour with long 4K HDR clips, the welcome page (the test skips it on purpose).
-- The 7-day signature: since 2026-12-12 the phone renews the app by itself through SideStore, proven with the
-  cable out. The daily automation and a renewal on a later day are not yet seen (Known Issue 1; the set-up
-  is `docs/RENEWAL_SETUP.md`).
+- The 7-day signature: since 2026-12-12 the phone renews the app by itself through SideStore. A Shortcuts
+  automation runs the renewal at every charger plug and unplug, proven that afternoon with the phone locked
+  and the cable out. Not yet seen: a renewal on a later day (Known Issue 1; the set-up is
+  `docs/RENEWAL_SETUP.md`).
 
 ## Architecture / Key Files
 | Path | Purpose |
 |---|---|
 | `docs/CONTRACT_ENGINE.md`, `docs/CONTRACT_UI.md` | The contracts every part was written against: names, signatures, rendering rules, the rules for an elder-friendly screen, every accessibility identifier. Rule 6 of the UI contract is the Nepali glossary and the colour rules |
 | `docs/FRICTION_REVIEW.md`, `docs/POLISH_REVIEW.md` | The two reviews: 24 findings (all fixed in 1.1) and 62 findings (1.2 to 1.5, see "Known Issues" for the three not built). Each finding has the proof and the fix that was planned |
-| `docs/RENEWAL_SETUP.md` | The 20-minute set-up that makes the phone renew the free signature by itself (SideStore, WireGuard, the pairing file, the daily automation), what was proven, the traps, and what to do when it stops |
+| `docs/RENEWAL_SETUP.md` | The 20-minute set-up that makes the phone renew the free signature by itself (SideStore, WireGuard, the pairing file, the charger automation), what was proven, what a renewal needs from the helper server, the traps, and what to do when it stops |
 | `ios/project.yml` | XcodeGen spec: app `Sajilo` (bundle `com.shreehub.sajilo`, iOS 16.0, portrait, dark), unit tests, UI tests. The version is written twice here (Info.plist values and build settings): change both |
 | `ios/Sources/Core/Models.swift` | The data model (Project, Clip, TextOverlay, MusicTrack, SoundEffect, ChromaKey) and `TimelineLayout`, the one place that decides timing. Decoding is tolerant: an old project must always open |
 | `ios/Sources/Core/Templates.swift`, `BuiltInMusicCatalog.swift`, `BuiltInSoundCatalog.swift` | Templates and the lists of bundled tunes and sounds |
@@ -98,6 +99,15 @@ CI runners, as measured:
 - Plain English in docs, no em-dashes, no emojis in code comments.
 
 ## Recent Changes
+- 2026-12-12, afternoon: the renewal now starts by itself. A Shortcuts automation (Charger, connected and
+  disconnected, Run Immediately, "Refresh All Apps") renewed both apps when the cable was pulled, and again
+  with the phone locked and the cable out (5.7 s); a start of SideStore from nothing on replug took 15.3 s.
+  The Shortcuts app was not on the phone and had to be installed first. WireGuard's On-Demand Activation is
+  on. Read in the source: what a renewal needs from the helper server (`docs/RENEWAL_SETUP.md`, "The helper
+  server"); the earlier advice to switch servers by hand was wrong and is taken out. Still to be seen: a
+  renewal on a later day. Also fixed: `tools/sideload.py` watched the phone only for this app's bundle id,
+  so it said NOT INSTALLED when it had installed another app (SideStore, that morning); it now reads the
+  bundle id from the IPA it installs (checked offline against a canned phone, not run with Sideloadly since).
 - 2026-12-12, midday: the phone renews by itself (Known Issue 1, `docs/RENEWAL_SETUP.md`). SideStore was put
   on with its own installer (iloader), the official WireGuard app with SideStore's built-in proxy carries the
   loopback tunnel on iOS 26.6, and the pairing file from `tools/phone_pairing.py` was accepted. SideStore
@@ -159,8 +169,15 @@ CI runners, as measured:
      SideStore with the cable out, in four seconds. The official WireGuard app with SideStore's built-in
      proxy carries the loopback tunnel on iOS 26.6, and the pairing file from `tools/phone_pairing.py`
      was accepted (the failure reported in SideStore issue 1816 did not happen).
-   - NOT yet seen, so this issue stays open: the daily Shortcuts automation ("Refresh All Apps") with the
-     phone locked, and a renewal on a later day with nobody touching the phone.
+   - PROVEN the same afternoon: a Shortcuts automation (trigger Charger, both "Is Connected" and "Is
+     Disconnected", Run Immediately, action "Refresh All Apps") renews both apps in the background at
+     every plug and unplug: 12.6 s with the cable out, 13.7 s on replug, then 5.7 s with the phone locked
+     (the lock was recorded from the PC four seconds before the pull) and the cable out, and 15.3 s when
+     SideStore had to start from nothing. The Shortcuts app had to be installed from the App Store first:
+     it was not on the phone. WireGuard's On-Demand Activation is on (read from its screen).
+   - NOT yet seen, so this issue stays open: a renewal on a later day with nobody touching the phone.
+     When the phone is next on the PC's cable, `python tools/expiry.py` must show a signing time that
+     nobody caused by hand.
    - Nothing on the phone can move the date itself: it sits inside the profile Apple signed, so the app
      will always say "7 days". An expired app keeps its videos and installing over it brings them back.
      Deleting the app icon is the only thing that loses them.
@@ -169,10 +186,13 @@ CI runners, as measured:
      not be used for this Apple ID any more: it would have to revoke that certificate. Sideloadly's
      automatic renewal was switched off for this Apple ID. A new build is signed on the phone through
      SideStore, or on the PC with iloader's "Import IPA".
-   - Renewal now depends on: WireGuard's tunnel being on; a helper ("anisette") server answering
-     (SideStore's own was down for part of that morning; it walks a list of 22 and remembers the one that
-     answered); Apple accepting the stored sign-in without a new code; the automation firing; SideStore
-     and WireGuard staying on the phone. Seven days of failed daily tries must pass before the app stops
+   - Renewal now depends on: WireGuard's tunnel being on (On-Demand keeps it on); SideStore's helper
+     ("anisette") server answering within 15 seconds at that moment; Apple accepting the stored sign-in
+     without a new code; the automation firing; SideStore, WireGuard and Shortcuts staying on the phone.
+     The helper server is the weak part: it was slow or silent at times that day, the 21 other servers on
+     SideStore's list are no proven fallback (the phone's stored sign-in identity may only work on the
+     server that made it), and a background run has 27 seconds in all. A failed try costs nothing: the
+     next plug or unplug tries again, and seven days of failed tries must pass before the app stops
      opening.
    - This nightly shows a block "DIAGNOSTICS > Developer Options" at the end of SideStore's Settings (it
      switches it on at every start). Nobody should tap anything there.
