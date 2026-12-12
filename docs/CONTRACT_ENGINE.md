@@ -175,6 +175,15 @@ when they do not overlap, otherwise use more).
   scaled to cover the canvas, Gaussian blur radius about 4 percent of the shorter side (clamp the edges first),
   darkened about 25 percent. Skip the background work when the picture covers the canvas.
 - Photos get a slow zoom: scale 1.00 at the start to 1.06 at the end of their time, about the centre.
+  Since 1.5 every second photo of a video goes the other way, 1.06 to 1.00. The builder numbers the photos
+  from 0 in their order (`RenderLayer.photoIndex`, videos are not counted), so a row of photos does not
+  repeat one move, and a photo cut in two keeps its scale at the cut.
+- Since 1.5 the opening and closing words of a style stand on a soft dark veil: black at 0.32 at most,
+  coming and going over 0.8 s, drawn under every text and sticker (`RenderOverlay.dims`, `veil(at:)`).
+  Only a text with `fromTemplate` that shows for at most 6 s asks for it (`OverlayRenderer.veilLongestSeconds`):
+  her own texts, stickers and words set to the whole video never darken the picture.
+- Since 1.5 a style writes its words at 0.12 of the shorter side on a wide picture (wider than 6:5) and at
+  0.085 otherwise (`VideoTemplate.wideWordsSize`, `wordsSize`). Words already on a video keep their size.
 - Transitions, for progress p from 0 to 1 over the overlap (outgoing clip A, incoming clip B, both fully
   rendered onto the canvas first): `.dissolve` mix A to B; `.fadeBlack` A fades to black until p = 0.5, then B
   fades in from black; `.slide` B pushes in from the right while A leaves to the left.

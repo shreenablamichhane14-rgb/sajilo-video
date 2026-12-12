@@ -149,6 +149,8 @@ struct RenderLayer {
     let duration: Double
     /// Green screen only: the photo or video behind the clip. nil = the plain colour of `clip.chroma`.
     var backdrop: RenderBackdrop? = nil
+    /// Photos only: which photo of the video this is, counted from 0. Every second one zooms the other way.
+    var photoIndex: Int = 0
 
     /// Pure affine maths from a track's preferredTransform (defined in a y-down space) to Core Image (y-up).
     static func upright(naturalSize: CGSize, preferredTransform: CGAffineTransform) -> (transform: CGAffineTransform, size: CGSize) {
@@ -365,6 +367,16 @@ final class FrameCompositor: NSObject, AVVideoCompositing {
             picture = flatBackground(instruction.background, canvasRect: canvasRect)
         }
 
+        // The opening and closing words of a style stand on a soft dark veil, so they can be read on
+        // any picture. The veil lies under every text and sticker. Her own texts never dim the picture.
+        var veil: Double = 0
+        for overlay in instruction.overlays where overlay.dims {
+            veil = max(veil, overlay.veil(at: time))
+        }
+        if veil > 0.003 {
+            picture = faded(black, alpha: 0.32 * veil).composited(over: picture)
+        }
+
         // Overlays last, over everything, including during transitions.
         for overlay in instruction.overlays {
             let alpha = overlay.opacity(at: time)
@@ -444,7 +456,11 @@ final class FrameCompositor: NSObject, AVVideoCompositing {
                 progress = (time - layer.start) / layer.duration
             }
             progress = min(max(progress, 0), 1)
-            scale *= CGFloat(1.0 + 0.06 * progress)
+            // One photo comes closer, the next one steps back, so a row of photos does not repeat the
+            // same move. The scale never goes under the starting scale, so no new background can show.
+            let comesCloser: Bool = layer.photoIndex % 2 == 0
+            let amount: Double = comesCloser ? progress : 1 - progress
+            scale *= CGFloat(1.0 + 0.06 * amount)
         }
         let placedW = width * scale
         let placedH = height * scale

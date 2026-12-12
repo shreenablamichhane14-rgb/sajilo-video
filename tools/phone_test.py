@@ -186,7 +186,9 @@ def run_test(app: str, runner: str, language: str, timeout: int, log: Path) -> i
     cmd = [sys.executable, "-m", "pymobiledevice3", "developer", "dvt", "xcuitest", runner,
            "--target-bundle-id", app, "--env", f"TARGET_BUNDLE_ID={app}", "--env", f"UI_LANGUAGE={language}",
            "--timeout", str(timeout), "--output-log", str(log), *RSD]
-    env = dict(os.environ, MSYS_NO_PATHCONV="1", PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
+    # PYTHONUTF8: pymobiledevice3 opens the --output-log file with the default encoding, and on Windows
+    # that is cp1252: the first Nepali label in the log ended the whole run.
+    env = dict(os.environ, MSYS_NO_PATHCONV="1", PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
     started = time.time()
     interesting = re.compile(r"^\[(case|suite|plan)\]|SAJILO-UI|error:|XCTAssert|crash", re.I)
     shown = 0

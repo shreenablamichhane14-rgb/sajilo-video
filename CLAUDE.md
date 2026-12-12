@@ -9,111 +9,139 @@ AVFoundation, no packages, no account, nothing leaves the phone (the only networ
 music" download).
 
 Machine- and person-specific notes (which phone, which Apple ID keys, the install record) are in
-`CLAUDE.local.md`, which is gitignored. Keep names, emails and device identifiers out of every committed file:
-the repo may go public.
+`CLAUDE.local.md`, which is gitignored. The repo is PUBLIC: no names, e-mails, Apple IDs, device numbers, team
+ids or home paths in any committed file, and never commit `build_artifacts/` (its install screenshots show them).
 
-## Current State (2026-12-11)
-- Version 1.0 (build 1), commit `4225918` on `main` is the first full app. It is installed on the phone it was
-  made for and has been used there (pick from Photos, record, edit, save to Photos: the phone's log showed the
-  export finishing and the write into Photos succeeding).
-- What is in it: record (the system camera) or pick from Photos; the "What is this video for?" start with nine
-  templates (birthday, festival, family, trip, prayer, wedding, baby, food, simple) and "Just make it nice"
-  (`AutoDirector`: per-clip light and colour correction from a still, canvas choice, music, soft blends);
-  Styles; Magic; Shorten (trim strip with plus and minus); Cut ("Remove everything before here", "after here",
-  or cut in two); delete, copy, reorder; speed; clip sound; looks; light and colour; turn, mirror, fit or fill;
-  text in six styles; emoji stickers; music (five bundled tunes, the sound of another video, a file from Files,
-  "More music": 48 free songs by mood downloaded on demand); fun sounds (14, with "Add sounds for me");
-  voice-over (countdown, silent video while recording, the other sounds turned down automatically); shape
-  (original, 9:16, 1:1, 16:9, 4:5) with blurred, black or white edges; blends between clips; green screen
-  (automatic colour finding, a photo, a video or a colour behind); undo and redo; autosave; one-tap save to
-  Photos at 1080p with Share and an optional 720p copy.
-- Verified on CI (simulator): 36 engine tests green on the first full run (real exports at 1080x1920 and
-  1280x720, pictures upright, every feature in one project) and the tap-through reaching "Your video is
-  ready". See "Recent Changes" for what each later piece was verified by.
+## Current State (2026-12-12)
+- Version 1.5 (build 6) on `main`. The history from 1.0 is under "Recent Changes".
+- What is in it: record (the system camera) or pick from Photos (up to 60, fetched three at a time, with a
+  Stop button after a long iCloud wait); a one-time welcome page that asks for the language; the "What is this
+  video for?" start with nine templates and "Just make it nice" (`AutoDirector`), last time's style first;
+  Styles; Magic; Shorten; Cut; delete, copy, reorder; speed; clip sound; looks; light and colour; turn,
+  mirror, fit or fill; text in six styles; emoji stickers; music (five bundled tunes, the sound of another
+  video, a file from Files, "More music": 48 free songs by mood); fun sounds (14, with "Add sounds for me");
+  voice-over (a counted 3, 2, 1 with ticks, silent video while recording, other sounds turned down while she
+  talks); shape with blurred, black or white edges; blends; green screen; undo and redo; autosave; one-tap
+  save to Photos at 1080p with a tune, falling paper and a line of praise, Share, and a quick 720p copy.
+- How it was checked is in "Recent Changes" for each version. In short: the unit tests (engine with real
+  exports, timeline, templates, robustness, the kept sources, stills, the smaller copy) and the tap-through of
+  every screen run on the simulator in CI, in English and in Nepali; the same tap-through can run on the real
+  phone (`tools/phone_test.py`).
 - Not verified by anything automatic: the camera, the Photos picker, the microphone, "More music" downloads
-  (no network in tests), behaviour with long 4K HDR clips. These have only the owner's hands-on use.
+  (no network in tests), behaviour with long 4K HDR clips, the welcome page (the test skips it on purpose).
 
 ## Architecture / Key Files
 | Path | Purpose |
 |---|---|
-| `docs/CONTRACT_ENGINE.md`, `docs/CONTRACT_UI.md` | The contracts every part was written against: names, signatures, rendering rules, the rules for an elder-friendly screen, every accessibility identifier |
-| `ios/project.yml` | XcodeGen spec: app `Sajilo` (bundle `com.shreehub.sajilo`, iOS 16.0, portrait, dark), unit tests, UI tests |
+| `docs/CONTRACT_ENGINE.md`, `docs/CONTRACT_UI.md` | The contracts every part was written against: names, signatures, rendering rules, the rules for an elder-friendly screen, every accessibility identifier. Rule 6 of the UI contract is the Nepali glossary and the colour rules |
+| `docs/FRICTION_REVIEW.md`, `docs/POLISH_REVIEW.md` | The two reviews: 24 findings (all fixed in 1.1) and 62 findings (1.2 to 1.5, see "Known Issues" for the three not built). Each finding has the proof and the fix that was planned |
+| `ios/project.yml` | XcodeGen spec: app `Sajilo` (bundle `com.shreehub.sajilo`, iOS 16.0, portrait, dark), unit tests, UI tests. The version is written twice here (Info.plist values and build settings): change both |
 | `ios/Sources/Core/Models.swift` | The data model (Project, Clip, TextOverlay, MusicTrack, SoundEffect, ChromaKey) and `TimelineLayout`, the one place that decides timing. Decoding is tolerant: an old project must always open |
 | `ios/Sources/Core/Templates.swift`, `BuiltInMusicCatalog.swift`, `BuiltInSoundCatalog.swift` | Templates and the lists of bundled tunes and sounds |
-| `ios/Sources/Engine/` | `CompositionBuilder` (project to AVComposition + instructions + audio mix), `FrameCompositor` (the custom video compositor: one render path for preview and export), `LookRenderer`, `OverlayRenderer`, `ChromaKeyRenderer`, `VideoExporter`, `MediaProbe`, `Thumbnailer`, `AutoDirector` |
-| `ios/Sources/App/` | `SajiloApp` (entry, router, root view, sample seeding for the UI test), `EditorViewModel` (player, undo, autosave; every change goes through `apply`), `AppSettings` (`T(english, nepali)`) |
-| `ios/Sources/Store/` | `ProjectStore` (Documents/Projects/<id>/project.json + media), `MusicLibrary` (downloaded songs in Documents/Music) |
-| `ios/Sources/UI/` | `Theme.swift` (the only colours, fonts and controls), `Home/`, `Editor/` (with `StartOfferView`), `Panels/` (one file per tool), `Export/` |
-| `ios/Sources/Resources/` | App icon, `carrier.mp4` (black frames that carry photos), tunes, fun sounds, `music_library.json`, the small sample files the tests use |
-| `ios/Tests/`, `ios/UITests/` | Unit tests hosted in the app (timeline, engine with real exports, chroma key, extras, templates, music library) and the tap-through smoke test that photographs every screen |
-| `.github/workflows/ios-build.yml` | `build` (unsigned IPA, Intel runner) and `test` (simulator: unit tests + smoke test; skipped when the commit message has `[build only]`; `test_runner` input chooses the runner) |
-| `tools/ci.py` | Waits for a run, prints compiler errors and failed tests, downloads the IPA, logs and screenshots into `build_artifacts/<run>/` |
+| `ios/Sources/Engine/` | `CompositionBuilder` (project to AVComposition + instructions + audio mix; keeps opened files between builds), `FrameCompositor` (the custom video compositor: one render path for preview and export), `LookRenderer`, `OverlayRenderer` (drawn texts are kept between builds), `ChromaKeyRenderer`, `VideoExporter` (`export`, and `shrink` for the smaller copy), `MediaProbe`, `Thumbnailer` (stills, and the covers kept beside each project), `AutoDirector` |
+| `ios/Sources/App/` | `SajiloApp` (entry, router, root view, sample seeding for the UI test, the `-keepAwake` switch), `EditorViewModel` (player, undo, autosave; every change goes through `apply`; one preview build at a time, never thrown away), `AppSettings` (`T(english, nepali)`, `needsWelcome`) |
+| `ios/Sources/Store/` | `ProjectStore` (Documents/Projects/<id>/project.json + media + cover.jpg, not in the phone backup), `MusicLibrary` (downloaded songs in Caches/Music) |
+| `ios/Sources/UI/` | `Theme.swift` (the only colours, fonts and controls, `StayAwake`, `LoadingOverlay`), `Home/` (with `WelcomeView`), `Editor/` (with `StartOfferView`), `Panels/` (one file per tool), `Export/` (with `CelebrationView`) |
+| `ios/Sources/Resources/` | App icon, launch colour and logo, `carrier.mp4` (black frames that carry photos), tunes, fun sounds, `music_library.json`, the small sample files the tests use |
+| `ios/Tests/`, `ios/UITests/` | Unit tests hosted in the app and the tap-through smoke test that photographs every screen. The smoke test finds controls only by accessibility identifier |
+| `.github/workflows/ios-build.yml` | Jobs `build` (unsigned IPA), `test` (simulator: unit tests + smoke test) and `runner` (the unsigned test runner for a real iPhone) |
+| `tools/ci.py` | Waits for a run, prints compiler errors and failed tests, downloads the IPA, logs and screenshots into `build_artifacts/<run>/` (not the runner: see below) |
 | `tools/sideload.py` | Drives Sideloadly on Windows to install an IPA over USB |
-| `tools/make_media.sh`, `make_icon.py`, `make_sfx.py` | How the bundled media were made |
+| `tools/phone_test.py` | Runs the tap-through on the real iPhone over USB and pulls its screenshots |
+| `tools/make_media.sh`, `make_icon.py`, `make_sfx.py` | How the bundled media, the icon and the launch logo were made |
 | `CREDITS.md` | Licences of the bundled and downloadable music and sounds (Creative Commons Attribution needs them shown; the app shows them under Help) |
 
 ## Build and install loop
-There is no Swift compiler on the maintainer's PC: CI is the compiler.
-1. Edit under `ios/`, commit, push to `main`. For a compile-only check without touching `main`: push a branch
-   and `gh workflow run ios-build --ref <branch> -f tests=false -f test_runner=compile-only` (about 4 minutes).
-2. `python tools/ci.py --branch main` (or `--run <id>`) waits, prints errors, downloads artifacts.
-3. `python tools/sideload.py --ipa build_artifacts/<run>/SajiloVideo-ipa/SajiloVideo.ipa` installs over USB.
-   A free Apple ID signature lasts 7 days; the same bundle id keeps her videos across re-installs.
+There is no Swift compiler on the maintainer's PC: CI is the compiler. The repo is public, so macOS minutes are free.
+1. Edit under `ios/`, commit, push to `main`. A push runs `build`, `runner` and `test`; a commit message with
+   `[build only]` skips `test`.
+2. `python tools/ci.py --branch main` (or `--run <id>`) waits, prints errors, downloads artifacts. The test
+   runner is fetched by hand: `gh run download <run> -n SajiloUITests-Runner-ipa -D build_artifacts/<run>/SajiloUITests-Runner-ipa`.
+3. More walk-throughs: `gh workflow run ios-build -f tests=true -f test_runner=macos-26-intel -f ui_language=ne`
+   (`ui_language` is `en` or `ne`). The concurrency group is the branch plus runner plus language, with
+   cancel-in-progress: a second dispatch with the same runner and language cancels the first.
+4. `python tools/sideload.py --ipa build_artifacts/<run>/SajiloVideo-ipa/SajiloVideo.ipa` installs over USB.
+   A free Apple ID signature lasts 7 days; the same bundle id keeps her videos across re-installs. The script's
+   own "installed" line can be wrong: check the version on the phone afterwards.
+5. On the phone itself: install the runner IPA of the same run the same way, open a tunnel in an elevated shell
+   (`python -m pymobiledevice3 lockdown start-tunnel --script-mode` prints host and port), then
+   `python tools/phone_test.py --rsd <host> <port> --keep-awake` (add `--language ne`). The iPhone must be
+   unlocked: a locked iPhone refuses every remote launch. The test uses its own "Sample" video, never asks
+   Photos, and leaves no setting behind.
 
-CI runners, as measured on 2026-12-11:
+CI runners, as measured:
 - `build` on `macos-26-intel` starts at once and takes 1.5 to 5.5 minutes.
-- `test` on `macos-latest` (Apple silicon) is fast (unit tests 18 s, the whole job about 12 minutes with the
-  walk-through) but GitHub often has no free runner: one job waited 3.5 minutes, the next was cancelled after
-  15 minutes in the queue. Queued time costs nothing.
-- `test` on `macos-26-intel` (`-f test_runner=macos-26-intel`) starts at once but is about four times slower
-  (simulator boot around 10 minutes, unit tests 79 s, exports 25 s each). Start both and take the first.
-- The repo is private: macOS minutes count ten times against the monthly allowance. About 80 real macOS
-  minutes went into the first evening.
+- `test` on `macos-latest` (Apple silicon) is fast (unit tests under a minute, the whole job 12 to 15 minutes)
+  but sometimes waits for a free runner.
+- `test` on `macos-26-intel` starts at once but is about three times slower (the walk-through alone 20 minutes).
 
 ## Rules for every future update
-- Saved projects must survive: add model fields with a default in the tolerant `init(from:)`, never rename or remove one.
+- Saved projects must survive: add model fields as Optionals or with a default in the tolerant `init(from:)`, never rename or remove one.
 - Swift 5 mode, iOS 16.0 APIs only, Apple frameworks only.
-- Every visible string through `T(english, nepali)`; every control from `Theme.swift`, at least 60 points tall, with a word; nothing hidden behind a gesture; every control keeps its accessibility identifier (the smoke test finds controls only by identifier).
+- Every visible string through `T(english, nepali)`, in the words of the glossary (UI contract, rule 6); every control from `Theme.swift`, at least 60 points tall, with a word; nothing hidden behind a gesture; every control keeps its accessibility identifier.
+- The automated test also runs on her real phone: when `SampleSeeder.isUITest` is true the app writes no UserDefaults that the real app reads, never asks Photos and plays no sound of its own.
+- The screen is kept on only through `StayAwake` (Theme.swift). Never set `isIdleTimerDisabled` anywhere else.
 - A track only holds its asset weakly: anything that inserts an `AVAssetTrack` into a composition must keep the `AVAsset` alive (this cost the first test run: every insert failed with -12780).
-- In the UI test never tap a tool right after dragging the tool row: a row that is still gliding swallows the tap (ten false "panel did not open" failures in the first walk-through).
+- Saving refuses only a clip whose file is really gone (`RenderOptions.failOnMissing`); the preview stays forgiving.
+- In the UI test never tap a tool right after dragging the tool row: a row that is still gliding swallows the tap. A control in a sideways row inside a panel is brought into view by `revealInPanel`.
 - Plain English in docs, no em-dashes, no emojis in code comments.
 
 ## Recent Changes
-- 2026-12-11, night: a friction review (three reviewers walking the code and the simulator screenshots as she
-  would use it, `docs/FRICTION_REVIEW.md`) gave 24 findings and all were fixed: music is quiet under videos with
-  speech; "Finished" goes Home; saving an unchanged video again shows the saved page at once (no second export,
-  no second copy in the gallery); Cancel while saving says the video was not saved; Add is always visible beside
-  the film strip; Delete sits beside Cut; the film strip stays visible above an open clip tool on tall phones;
-  "Remove everything before / after here" now really removes the other clips too; "Use for all photos"; a
-  style's closing words follow the end of the video; a new take replaces the old one; the mixer (not the
-  project) turns the other sounds down only while she talks; Home and Save end a running recording first;
-  typing a caption is one Undo step; Green screen changes nothing when it finds no plain colour; fun sounds are
-  never cut off at the end; items that could not be loaded are named; Nepali words match the buttons.
-- 2026-12-11, night: the first full build on `main` (`4225918`) passed the whole smoke test on the Intel runner:
-  67 unit tests and the tap-through of every screen (run 48818764666, 83 screenshots and exported videos).
-- 2026-12-11, late evening: after the owner's first hands-on use ("its good but it needs further improvements,
-  like voice layover and saving in gallery"): saving is one tap (no quality question, "See it in Photos",
-  optional smaller copy), the voice-over was reworked (see Current State), recordings made in the app are also
-  saved to Photos, the Cut tool got "Remove everything before / after here", the tool row keeps its place.
-- 2026-12-11, evening: added while it was being built, at the owner's word: green screen and fun sounds with
-  automatic options, templates, the "do it for me" start, the "More music" library.
-- 2026-12-11: project created and built in one evening by parallel agents against the two contracts. The
-  engine, then the whole UI (51 files, about 10,800 lines), compiled on the first CI run. The one engine bug
-  the tests found: assets released before their tracks were inserted.
+- 2026-12-12, 1.5 "delights and finish": the Home page carries the app's sign and greets her by the time of
+  day with the number of videos she has made; when a video is saved, paper falls once, the tick pops in and a
+  line of praise stands above the title; every second photo steps back instead of coming closer; a style's
+  opening and closing words stand on a soft dark veil and are larger on a wide video.
+- 2026-12-12, 1.4 "fast and smooth" (`3e8b1bd`): the picture follows a slider or a dragged text (a started
+  preview build is never thrown away, a change of look is swapped in place); opened files and drawn texts are
+  kept between builds and the next photos are decoded ahead; covers of "My videos" are kept beside each
+  project; clip pictures no longer flash grey; three items are fetched at a time; the smaller copy is made
+  from the finished file; the wait wheel shows only after 0.4 s of real waiting; a one-time welcome page asks
+  for the language; last time's style comes first.
+- 2026-12-12, 1.3 "never leaves her stuck" (`32565a3`): a Stop button and an iCloud line after 20 s of waiting
+  for picked items, and what already came in is kept; the room on the phone is checked before a save, and a
+  full phone gets its own words; a save that the lock button or another app stopped starts again by itself; a
+  finished file that Photos did not take is remembered; a clip whose file is gone stops the save with words
+  that say what to do; the screen stays on for five minutes after every press; a second touch right after a
+  panel opens is ignored for 0.4 s; a line on the preview when the phone's volume is nearly off; the player
+  stops after a call or pulled-out earphones; a counted 3, 2, 1 before a voice recording; a tune when a save
+  is finished; projects are no longer in the phone backup and downloaded songs live in Caches; a launch
+  screen with the app's colour and sign; each Home card says how much room its video takes.
+- 2026-12-12, 1.2 "reads right and looks finished" (`a5d56db`): the Nepali wording was gone through against
+  one glossary; solid red only on "Yes, delete"; panel edges, tool tiles, slider tracks and disabled buttons
+  were made readable; the first Nepali walk-throughs were photographed.
+- 2026-12-12: the repo was made public (free macOS minutes); `tools/phone_test.py` and the `runner` job were
+  added so the tap-through can run on the real iPhone.
+- 2026-12-11, night, 1.1 (`adc89dc`): a friction review (`docs/FRICTION_REVIEW.md`) gave 24 findings and all
+  were fixed: music is quiet under videos with speech; "Finished" goes Home; saving an unchanged video again
+  shows the saved page at once; Cancel while saving says the video was not saved; Add is always visible
+  beside the film strip; Delete sits beside Cut; "Remove everything before / after here" really removes the
+  other clips too; a new take replaces the old one; the mixer (not the project) turns the other sounds down
+  only while she talks; typing a caption is one Undo step; fun sounds are never cut off at the end; items
+  that could not be loaded are named; Nepali words match the buttons.
+- 2026-12-11, night, 1.0 (`4225918`): the first full build passed the whole smoke test on the Intel runner:
+  67 unit tests and the tap-through of every screen (run 48818764666).
+- 2026-12-11: project created and built in one evening by parallel agents against the two contracts. After
+  the owner's first hands-on use the same evening: one-tap saving, the reworked voice-over, recordings also
+  saved to Photos, "Remove everything before / after here", green screen, fun sounds, templates, the "do it
+  for me" start, the "More music" library.
 
 ## Known Issues / Next Steps
-1. The free signature runs out 7 days after each install (first install 2026-12-11). A paid developer account
-   would make it a year.
-2. A video that got a voice-over with the build of the early evening has its clips at 0.25 and its music at
-   0.15 stored in the project; with the mixer ducking of the later build those are turned down twice under her
-   voice. The Sound and Music sliders fix it; nothing migrates them.
-3. The Cut buttons do not shift texts, voice-overs or fun sounds on the timeline; only a style's closing words follow.
-4. If she deletes a saved video from Photos herself and presses Save on the unchanged project, the app still
+1. The free signature runs out 7 days after each install. A paid developer account would make it a year (and
+   allow TestFlight). Sideloadly can renew by itself when the phone is on the cable or on the same Wi-Fi as
+   the PC; nothing on the phone alone can extend it.
+2. Not built from the polish review: 52 (the phone's Larger Text setting for the reading lines), 55 (VoiceOver
+   names for choices and sliders), 60 (falling paper and flowers inside the birthday and festival videos).
+3. A video that got a voice-over with the build of the first evening has its clips at 0.25 and its music at
+   0.15 stored in the project; with the mixer ducking of the later builds those are turned down twice under
+   her voice. The Sound and Music sliders fix it; nothing migrates them.
+4. The Cut buttons do not shift texts, voice-overs or fun sounds on the timeline; only a style's closing words follow.
+5. If she deletes a saved video from Photos herself and presses Save on the unchanged project, the app still
    says it is in the gallery (Share works; any real edit saves normally).
-5. "More music" files are 2.6 to 12 MB each and are never cleaned up automatically.
-6. Ideas not built: cutting a person out without a green screen (Vision person segmentation), falling effects
-   (confetti, hearts), automatic captions (Apple's speech recognition has no Nepali).
-7. `HelpView` credits the "More music" author in one line, not per song (each song's credit is in the JSON).
+6. A preview build that never ends would freeze the preview until she leaves the editor (since 1.4 a build is
+   not thrown away). No such build has been seen; a time limit would be the fix.
+7. Ideas not built: cutting a person out without a green screen (Vision person segmentation), automatic
+   captions (Apple's speech recognition has no Nepali).
+8. `HelpView` credits the "More music" author in one line, not per song (each song's credit is in the JSON).
 
 ## Credentials / Config
 No API keys. The sideload Apple IDs and passwords live in `~/.env` on the maintainer's PC (keys named in `CLAUDE.local.md`), never in the repo.

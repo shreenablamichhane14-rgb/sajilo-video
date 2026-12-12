@@ -1017,6 +1017,8 @@ enum CompositionBuilder {
         /// The first clip whose file is gone or unreadable. Saving refuses it (RenderOptions.failOnMissing).
         var firstLost: String?
         var usableClips = 0
+        /// The photos met so far. Each photo gets its number, so every second one zooms the other way.
+        var photoCount: Int = 0
 
         for (index, clip) in project.clips.enumerated() {
             if index >= layout.segments.count { break }
@@ -1043,6 +1045,13 @@ enum CompositionBuilder {
                 case .photo:
                     layer = try await session.placePhoto(clip: clip, videoKey: videoKey,
                                                          startTicks: startTicks, endTicks: endTicks)
+                    // A photo cut in two gets neighbouring numbers: the first half ends at the scale
+                    // where the second begins.
+                    if var moving = layer {
+                        moving.photoIndex = photoCount
+                        layer = moving
+                    }
+                    photoCount += 1
                 }
                 if layer == nil && firstMissing == nil {
                     firstMissing = clip.fileName

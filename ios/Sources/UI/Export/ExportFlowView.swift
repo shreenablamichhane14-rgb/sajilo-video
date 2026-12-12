@@ -96,6 +96,12 @@ struct ExportFlowView: View {
     @State private var lowestFree: Int = Int.max
     /// The short tune that calls her back when a real save is finished.
     @State private var chime: AVAudioPlayer?
+    /// Paper is falling over the page right now: for about four seconds after a new video is saved.
+    @State private var celebrating: Bool = false
+    /// A new video was made and saved while this screen was open: the page says one line of praise.
+    @State private var justMade: Bool = false
+    /// The tick has popped in. It does that once, when the finished page first shows.
+    @State private var tickShown: Bool = false
 
     init(vm: EditorViewModel, onClose: @escaping () -> Void, onFinished: @escaping () -> Void) {
         self.vm = vm
@@ -107,6 +113,10 @@ struct ExportFlowView: View {
         ZStack {
             Theme.bg.ignoresSafeArea()
             stepView
+            // Decoration over the whole page. It takes no touches, so every button under it works.
+            if celebrating {
+                CelebrationView()
+            }
         }
         .onAppear {
             // One tap: "Save video" in the editor was the only press. The video is made at once,
@@ -309,7 +319,20 @@ struct ExportFlowView: View {
                         .font(.system(size: 52, weight: .bold))
                         .foregroundColor(Theme.onAccent)
                 }
+                // The tick pops in once, when the page first shows. Scaling moves nothing else.
+                .scaleEffect(tickShown ? 1 : 0.4)
+                .animation(.spring(response: 0.45, dampingFraction: 0.55), value: tickShown)
+                .onAppear { tickShown = true }
                 .padding(.top, 8)
+                if justMade {
+                    // One warm line, only when a new video was made and saved just now.
+                    Text(T("Well done! It looks lovely.", "बधाई छ! भिडियो राम्रो बन्यो।"))
+                        .font(Theme.headFont)
+                        .foregroundColor(Theme.accent)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("export.praise")
+                }
                 Text(doneTitle)
                     .font(Theme.titleFont)
                     .foregroundColor(Theme.text)
@@ -553,12 +576,22 @@ struct ExportFlowView: View {
                 }
                 step = .done
                 Haptics.success()
-                // A short happy tune calls her back to the phone. Only for the video itself.
-                if !isCopy, let tune = BuiltInSounds.url(forID: "tada"),
-                   let ring = try? AVAudioPlayer(contentsOf: tune) {
-                    ring.volume = 0.8
-                    ring.play()
-                    chime = ring
+                if !isCopy {
+                    // A short happy tune calls her back to the phone. Only for the video itself, and
+                    // never in the automated walk-through: that one also runs on her own phone and
+                    // must stay silent.
+                    if !SampleSeeder.isUITest, let tune = BuiltInSounds.url(forID: "tada"),
+                       let ring = try? AVAudioPlayer(contentsOf: tune) {
+                        ring.volume = 0.8
+                        ring.play()
+                        chime = ring
+                    }
+                    // Paper and praise at the same moment, but only when the new video is where it
+                    // belongs. When Photos did not take it, the page asks her to do something first,
+                    // and falling paper would draw her eye away from that.
+                    if result == .saved || result == .appOnly {
+                        celebrate()
+                    }
                 }
             case .failed(let message, let detail):
                 failText = message
@@ -573,6 +606,18 @@ struct ExportFlowView: View {
                     Haptics.warning()
                 }
             }
+        }
+    }
+
+    /// The moment a new video is saved: coloured paper falls once over the page, and the page says
+    /// one line of praise. The paper is taken off the page again after four seconds, so that nothing
+    /// keeps moving over the buttons (the automated walk-through presses them too).
+    private func celebrate() {
+        justMade = true
+        celebrating = true
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            celebrating = false
         }
     }
 

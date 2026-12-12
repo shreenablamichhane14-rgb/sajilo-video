@@ -303,7 +303,9 @@ def focus(win: Any, label: str) -> None:
     raise SideloadError(f"could not bring the {label} window to the front (active window: '{active_title}')")
 
 
-START_FROM_BOTTOM = 56  # Start sits this far above the window's bottom edge (185 of 241 on the plain layout)
+# The middle of Start, measured up from the window's bottom edge. The button is about 20 high. With 56
+# the click fell on its top edge and was taken only now and then: an install that "did nothing" was this.
+START_FROM_BOTTOM = 49
 
 
 def click_points(win: Any) -> dict[str, tuple[int, int]]:

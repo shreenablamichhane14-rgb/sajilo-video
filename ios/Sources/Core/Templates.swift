@@ -222,6 +222,9 @@ extension VideoTemplate {
     static let plainPhotoSeconds: Double = 4.0
     /// Letter size of the opening and closing words, as a fraction of the picture's shorter side.
     static let wordsSize: Double = 0.085
+    /// The same on a wide picture (wider than 6:5). Its shorter side is small on an upright phone, so
+    /// the letters are about two fifths larger there.
+    static let wideWordsSize: Double = 0.12
     /// Size of the small corner stickers, as a fraction of the picture's shorter side.
     static let stickerSize: Double = 0.12
 
@@ -349,17 +352,21 @@ extension VideoTemplate {
         let total: Double = project.layout.total
         var freshOverlays: [TextOverlay] = []
         var freshSounds: [SoundEffect] = []
+        // The letters follow the shape the picture has now: larger on a wide one. The same style a
+        // second time finds the same shape and so the same size.
+        let wide: Bool = Double(project.canvasAspect) > 1.2
+        let lettersSize: Double = wide ? VideoTemplate.wideWordsSize : VideoTemplate.wordsSize
 
         if let opening = VideoTemplate.localWords(openingEN, openingNE) {
             freshOverlays.append(TextOverlay(kind: OverlayKind.text, text: opening, style: openingStyle,
-                                             size: VideoTemplate.wordsSize, x: 0.5, y: 0.5,
+                                             size: lettersSize, x: 0.5, y: 0.5,
                                              start: 0, duration: VideoTemplate.openingSeconds,
                                              fromTemplate: true))
         }
         if total >= VideoTemplate.shortVideoSeconds {
             if let closing = VideoTemplate.localWords(closingEN, closingNE) {
                 freshOverlays.append(TextOverlay(kind: OverlayKind.text, text: closing, style: openingStyle,
-                                                 size: VideoTemplate.wordsSize, x: 0.5, y: 0.5,
+                                                 size: lettersSize, x: 0.5, y: 0.5,
                                                  start: max(total - VideoTemplate.closingSeconds, 0),
                                                  duration: VideoTemplate.closingSeconds,
                                                  fromTemplate: true))

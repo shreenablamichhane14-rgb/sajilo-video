@@ -10,6 +10,9 @@ struct RenderOverlay {
     let end: Double
     let fadesIn: Bool
     let fadesOut: Bool
+    /// True for the opening and closing words of a style: while they show, the compositor dims the
+    /// picture behind them (see `veil`). False for her own texts and for every sticker.
+    let dims: Bool
 
     /// 0 = hidden, 1 = fully shown.
     func opacity(at time: Double) -> Double {
@@ -17,6 +20,18 @@ struct RenderOverlay {
         var alpha = 1.0
         if fadesIn { alpha = min(alpha, (time - start) / OverlayRenderer.fadeSeconds) }
         if fadesOut { alpha = min(alpha, (end - time) / OverlayRenderer.fadeSeconds) }
+        return min(max(alpha, 0), 1)
+    }
+
+    /// The soft dark veil behind a style's words: 0 = no veil, 1 = the whole veil. It comes and goes
+    /// over 0.8 s, slower than the words themselves, so the picture does not seem to flicker.
+    func veil(at time: Double) -> Double {
+        if !dims { return 0 }
+        if time < start - 0.0001 || time >= end + 0.0001 { return 0 }
+        let seconds: Double = 0.8
+        var alpha = 1.0
+        if fadesIn { alpha = min(alpha, (time - start) / seconds) }
+        if fadesOut { alpha = min(alpha, (end - time) / seconds) }
         return min(max(alpha, 0), 1)
     }
 }
@@ -76,6 +91,9 @@ fileprivate enum OverlayShelf {
 enum OverlayRenderer {
 
     static let fadeSeconds = 0.2
+    /// The veil behind a style's words is for a title card. Words that show for longer than this (she
+    /// chose "Whole video" for them in the Text panel) get none: a caption must never darken a whole video.
+    static let veilLongestSeconds: Double = 6.0
 
     /// Lets go of the drawn texts and stickers that are kept between builds.
     static func forgetDrawn() {
@@ -92,11 +110,17 @@ enum OverlayRenderer {
             let end = overlay.end(total: total)
             if start >= total || end - start < 0.001 { continue }
             guard let picture = OverlayRenderer.image(for: overlay, canvas: canvas) else { continue }
+            // Only the words a style put there dim the picture, and only while they are a title card
+            // (see `veilLongestSeconds`). Decided from fields that exist, so a saved video needs nothing new.
+            let isStyleWords: Bool = overlay.fromTemplate && overlay.kind == OverlayKind.text
+            let shownSeconds: Double = end - start
+            let dims: Bool = isStyleWords && shownSeconds <= OverlayRenderer.veilLongestSeconds
             result.append(RenderOverlay(image: picture,
                                         start: overlay.start,
                                         end: end,
                                         fadesIn: overlay.start > 0.05,
-                                        fadesOut: end < total - 0.05))
+                                        fadesOut: end < total - 0.05,
+                                        dims: dims))
         }
         return result
     }

@@ -99,7 +99,17 @@ The clip tools work on `vm.currentClip` (the clip under the playhead); it can be
   After 20 seconds of waiting for picked items the overlay adds a line about iCloud and a "Stop" button
   `loading.stop`: what already came in is kept and opens, with nothing in yet the new video is removed again
   (since 1.3). Up to 60 items can be picked. Each card also says how much room the video takes on the phone.
-- `MediaImporter.swift` (exact API, other agents call it):
+  Since 1.4 a card comes up with its picture: the cover is kept beside the project (`cover.jpg` in the
+  project's own folder, `Thumbnailer.keptCover`, `coverIsCurrent`, `keepCover`) and is made again only after
+  the video was changed. Since 1.5 the header shows the app's sign (`Image("LaunchLogo")`) and a greeting
+  `home.greeting` (time of day, and how many videos she has made); the empty state has an icon.
+- `WelcomeView.swift` (since 1.4): shown once by `RootView` while `AppSettings.needsWelcome` is true (no
+  language stored yet; never in the automated test and never with a `-language` launch argument). Two very
+  large buttons, "नेपाली" `welcome.nepali` and "English" `welcome.english`, call `settings.choose(_:)`. This
+  is the one page whose words do not go through `T`: no language is chosen yet, so both are shown.
+- `MediaImporter.swift` (exact API, other agents call it; since 1.3 `importPicked` also takes
+  `onEach: ((Clip) -> Void)?` and fills `arrived`; since 1.4 it fetches three items at a time, and both the
+  returned array and `arrived` keep the picked order):
   ```swift
   struct ImportedSound { let fileName: String; let duration: Double; let title: String }
 
@@ -146,7 +156,9 @@ The clip tools work on `vm.currentClip` (the clip under the playhead); it can be
   `editor.undo`, "Redo" `editor.redo` (greyed out when nothing to undo / redo) and a green "Save video"
   `editor.save`; the preview, as large as the space allows, with the finished video's aspect
   (`vm.renderSize`) on black, tap = play / pause, identifier `editor.preview`, a small spinner while
-  `vm.isBuilding`; a transport row with a big play / pause button `editor.play`, the time as "0:04 / 0:32"
+  `vm.isBuilding` (since 1.4 only after 0.4 s in which no new picture came, and a preview build that has
+  started is never thrown away: a change of look is swapped into the player in place, so the picture follows
+  a slider while the finger moves); a transport row with a big play / pause button `editor.play`, the time as "0:04 / 0:32"
   and a time slider `editor.scrubber` (`vm.beginScrub()`, `vm.scrub(to:)`, `vm.endScrub()`).
   Under that, when `vm.activeTool == nil`: the film strip and the tool row. Otherwise: the open panel
   (`ToolPanelHost`), which takes the film strip's and tool row's place.
@@ -264,6 +276,14 @@ Changed after the first try on a real phone (2026-12-11): one tap, no choices.
   did not take is remembered, so the next Save only asks Photos again; a short tune plays when the video
   itself is saved. The screen stays on through `StayAwake` (Theme.swift): `hold()` and `letGo()` around slow
   work, and every button press keeps it on for five more minutes. Never set `isIdleTimerDisabled` directly.
+  Since 1.4: the smaller copy is made from the finished file (`VideoExporter.shrink`, shorter side 720), not
+  from the project again; only when that file is gone is the video made a second time.
+  Since 1.5: when a new video was really made, coloured paper falls once over the saved page
+  (`CelebrationView`, about four seconds, takes no touches), the tick pops in and a line of praise
+  `export.praise` stands above the title. Not for the smaller copy and not on the already-saved shortcut.
+  Paper and praise come only when the video reached Photos (in the automated test: stayed in the app);
+  when Photos did not take it, the page first asks her to act. The tune never plays in the automated test.
+  The tune stays the one of 1.3: there is no second sound.
 - `PhotoSaver.swift`: `save(videoAt:) async -> Bool` and `isRefused() -> Bool`. Videos recorded with the in-app
   camera are also saved to Photos right after recording (Home and AddMediaSheet).
 

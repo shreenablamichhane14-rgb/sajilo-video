@@ -64,11 +64,28 @@ struct HomeView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(T("Sajilo Video", "सजिलो भिडियो"))
-                .font(Theme.titleFont)
-                .foregroundColor(Theme.text)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
+            // The same sign the phone shows while the app opens, so the first page has a face of
+            // its own. Only a picture: the name beside it is what a screen reader reads.
+            HStack(spacing: 12) {
+                Image("LaunchLogo")
+                    .resizable()
+                    .frame(width: 44, height: 44)
+                    .accessibilityHidden(true)
+                Text(T("Sajilo Video", "सजिलो भिडियो"))
+                    .font(Theme.titleFont)
+                    .foregroundColor(Theme.text)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+            // A hello, and how much she has made, instead of only instructions. Body size and not
+            // head size: at head size it takes two lines and, with the sign above it, makes the
+            // header 77 points taller, so that the first video card reaches the home bar of an
+            // 874 point screen. At body size the whole card stays clear of it.
+            Text(greeting)
+                .font(Theme.bodyFont)
+                .foregroundColor(Theme.accent)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("home.greeting")
             HStack(spacing: 12) {
                 // Shows the name of the OTHER language, written in that language.
                 BigButton(T("नेपाली", "English"), icon: "globe", kind: .secondary, id: "home.language") {
@@ -79,6 +96,28 @@ struct HomeView: View {
                 }
             }
         }
+    }
+
+    /// The line under the name: a hello by the time of day and the number of videos in "My videos".
+    /// The number is the count of that list, so it is one more after a new video and one less after
+    /// a delete. Nothing is stored for it.
+    private var greeting: String {
+        let hour: Int = Calendar.current.component(.hour, from: Date())
+        var hello: String = T("Namaste", "नमस्ते")
+        if hour >= 4 && hour < 12 {
+            hello = T("Good morning", "शुभ प्रभात")
+        }
+        if hour >= 17 && hour < 21 {
+            hello = T("Good evening", "शुभ सन्ध्या")
+        }
+        let made: Int = store.projects.count
+        if made == 0 {
+            return hello + T("! Let us make your first video.", "! आउनुहोस्, पहिलो भिडियो बनाऔं।")
+        }
+        if made == 1 {
+            return hello + T("! You have made 1 video.", "! तपाईंले 1 वटा भिडियो बनाउनुभएको छ।")
+        }
+        return hello + T("! You have made \(made) videos.", "! तपाईंले \(made) वटा भिडियो बनाउनुभएको छ।")
     }
 
     private var startButtons: some View {
@@ -119,14 +158,21 @@ struct HomeView: View {
                 .foregroundColor(Theme.text)
                 .padding(.top, 8)
             if store.projects.isEmpty {
-                Text(T("The videos you make will wait for you here.",
-                       "तपाईंले बनाएका भिडियो यहाँ देखिनेछन्।"))
-                    .font(Theme.bodyFont)
-                    .foregroundColor(Theme.textDim)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(Theme.pad)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .cardStyle()
+                // A picture before the words: the box then reads as a note and not as a button
+                // that is switched off.
+                HStack(spacing: 12) {
+                    Image(systemName: "video.fill")
+                        .font(.system(size: 28, weight: .bold))
+                        .foregroundColor(Theme.textDim)
+                    Text(T("The videos you make will wait for you here.",
+                           "तपाईंले बनाएका भिडियो यहाँ देखिनेछन्।"))
+                        .font(Theme.bodyFont)
+                        .foregroundColor(Theme.textDim)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(Theme.pad)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .cardStyle()
             } else {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     ForEach(Array(store.projects.enumerated()), id: \.element.id) { pair in
