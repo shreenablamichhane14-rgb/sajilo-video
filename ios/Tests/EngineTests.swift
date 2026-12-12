@@ -860,7 +860,8 @@ final class EngineTests: XCTestCase {
 
             let presets: [(String, String)] = [
                 ("1920x1080", AVAssetExportPreset1920x1080),
-                ("1280x720", AVAssetExportPreset1280x720)
+                ("1280x720", AVAssetExportPreset1280x720),
+                ("960x540", AVAssetExportPreset960x540)
             ]
             for (label, preset) in presets {
                 let output = folder.appendingPathComponent("diagnostic-\(label).mp4")

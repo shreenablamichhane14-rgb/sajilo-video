@@ -36,12 +36,54 @@ fileprivate struct OverlayLook {
     var padY: CGFloat
 }
 
+/// A text or sticker as it was drawn: the transparent picture with its corner at zero, not yet moved to
+/// its place on the canvas, and the size of the block in pixels.
+fileprivate struct OverlayBlock {
+    let image: CIImage
+    let width: CGFloat
+    let height: CGFloat
+}
+
+/// Drawn texts and stickers, kept between builds: every change to the video builds it again, and a text
+/// that did not change is not drawn again. The key holds everything the drawing reads (see
+/// `OverlayRenderer.block`), and not the place of the text, which is not part of the drawn picture.
+fileprivate enum OverlayShelf {
+    private static let lock = NSLock()
+    private static var blocks: [String: OverlayBlock] = [:]
+    private static let limit = 40
+
+    static func block(for key: String) -> OverlayBlock? {
+        lock.lock()
+        defer { lock.unlock() }
+        return blocks[key]
+    }
+
+    static func keep(_ block: OverlayBlock, for key: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        if blocks.count >= limit { blocks.removeAll() }
+        blocks[key] = block
+    }
+
+    static func clear() {
+        lock.lock()
+        blocks.removeAll()
+        lock.unlock()
+    }
+}
+
 /// Turns a TextOverlay into a transparent CIImage at render resolution.
 enum OverlayRenderer {
 
     static let fadeSeconds = 0.2
 
-    /// All overlays of a project, each drawn once. `total` is the length of the finished video in seconds.
+    /// Lets go of the drawn texts and stickers that are kept between builds.
+    static func forgetDrawn() {
+        OverlayShelf.clear()
+    }
+
+    /// All overlays of a project. A text or sticker is drawn once and then kept, so a later build only
+    /// draws what changed. `total` is the length of the finished video in seconds.
     @MainActor
     static func renderAll(_ overlays: [TextOverlay], canvas: CGSize, total: Double) -> [RenderOverlay] {
         var result: [RenderOverlay] = []
@@ -63,10 +105,41 @@ enum OverlayRenderer {
     /// nil when there is nothing to draw.
     @MainActor
     static func image(for overlay: TextOverlay, canvas: CGSize) -> CIImage? {
-        let text = overlay.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let canvasW = floor(canvas.width)
         let canvasH = floor(canvas.height)
+        guard let block = OverlayRenderer.block(for: overlay, canvasW: canvasW, canvasH: canvasH) else { return nil }
+        let blockW = block.width
+        let blockH = block.height
+
+        // Block centre at (x, y) of the canvas, y measured from the TOP, nudged to stay inside.
+        let xFraction = CGFloat(RenderMath.clamp(overlay.x, 0, 1, fallback: 0.5))
+        let yFraction = CGFloat(RenderMath.clamp(overlay.y, 0, 1, fallback: 0.5))
+        var left = (xFraction * canvasW - blockW / 2).rounded()
+        var top = (yFraction * canvasH - blockH / 2).rounded()
+        left = min(max(left, 0), canvasW - blockW)
+        top = min(max(top, 0), canvasH - blockH)
+        // Core Image counts y from the bottom.
+        let originY = canvasH - top - blockH
+
+        return block.image.transformed(by: CGAffineTransform(translationX: left, y: originY))
+    }
+
+    /// The drawn block of an overlay on a canvas of `canvasW` x `canvasH` whole pixels, from what is kept
+    /// or drawn now. nil when there is nothing to draw. Where the block sits (x, y) and when it shows
+    /// are not part of it.
+    @MainActor
+    private static func block(for overlay: TextOverlay, canvasW: CGFloat, canvasH: CGFloat) -> OverlayBlock? {
+        let text = overlay.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, canvasW >= 8, canvasH >= 8 else { return nil }
+
+        // Everything the drawing below reads: the kind and the style (font, colours, outline, box,
+        // room around the letters), the size (font size), the canvas (font size, where lines wrap, the
+        // largest block), whether the phone draws its letters bold, and the letters themselves, last,
+        // because they may hold any character.
+        let boldLetters: Bool = UIAccessibility.isBoldTextEnabled
+        let key = "\(overlay.kind.rawValue)|\(overlay.style.rawValue)|\(overlay.size)|\(canvasW)x\(canvasH)"
+            + "|\(boldLetters)|\(text)"
+        if let kept = OverlayShelf.block(for: key) { return kept }
 
         let shortSide = min(canvasW, canvasH)
         let fraction = CGFloat(RenderMath.clamp(overlay.size, 0.01, 1.0, fallback: 0.07))
@@ -132,17 +205,9 @@ enum OverlayRenderer {
         }
         guard let cgImage = picture.cgImage else { return nil }
 
-        // Block centre at (x, y) of the canvas, y measured from the TOP, nudged to stay inside.
-        let xFraction = CGFloat(RenderMath.clamp(overlay.x, 0, 1, fallback: 0.5))
-        let yFraction = CGFloat(RenderMath.clamp(overlay.y, 0, 1, fallback: 0.5))
-        var left = (xFraction * canvasW - blockW / 2).rounded()
-        var top = (yFraction * canvasH - blockH / 2).rounded()
-        left = min(max(left, 0), canvasW - blockW)
-        top = min(max(top, 0), canvasH - blockH)
-        // Core Image counts y from the bottom.
-        let originY = canvasH - top - blockH
-
-        return CIImage(cgImage: cgImage).transformed(by: CGAffineTransform(translationX: left, y: originY))
+        let drawn = OverlayBlock(image: CIImage(cgImage: cgImage), width: blockW, height: blockH)
+        OverlayShelf.keep(drawn, for: key)
+        return drawn
     }
 
     // MARK: - Styles

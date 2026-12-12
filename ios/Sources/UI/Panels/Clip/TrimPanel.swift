@@ -241,8 +241,15 @@ private struct TrimPanelVideoPart: View {
             }
         }
         .task(id: clip.id) {
+            // The film strip's still of this clip is in memory: the strip shows it at once, eight
+            // times, and its eight moments take their places when they are ready.
+            if stills.isEmpty,
+               let first = Thumbnailer.cached(for: clip, mediaFolder: vm.mediaFolder, maxPixel: 320) {
+                stills = Array(repeating: first, count: 8)
+            }
             let pictures = await Thumbnailer.strip(for: clip, mediaFolder: vm.mediaFolder, count: 8, maxPixel: 160)
-            if !Task.isCancelled {
+            // A strip that could not be made leaves what is showing.
+            if !Task.isCancelled, !pictures.isEmpty || stills.isEmpty {
                 stills = pictures
             }
         }

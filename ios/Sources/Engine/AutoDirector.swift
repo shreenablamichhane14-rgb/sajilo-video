@@ -20,7 +20,11 @@ enum AutoDirector {
         if clip.kind == ClipKind.video {
             moment = (clip.trimStart + clip.trimEnd) / 2
         }
-        guard let picture = await Thumbnailer.image(for: clip, mediaFolder: mediaFolder, sourceTime: moment, maxPixel: 96),
+        // 320 pixels is the still the film strip holds already, so a photo is not decoded a second
+        // time (`measure` shrinks it to 48 x 48 anyway). For judging light any frame of a video
+        // within a second is as good as the exact one, and much quicker to get.
+        guard let picture = await Thumbnailer.image(for: clip, mediaFolder: mediaFolder, sourceTime: moment,
+                                                    maxPixel: 320, tolerance: 1.0),
               let pixels = picture.cgImage,
               let measured = AutoDirector.measure(pixels) else {
             return nothing
@@ -39,14 +43,38 @@ enum AutoDirector {
         // 1. The style she chose, or the plain nice look.
         var result = await AutoDirector.styled(project, template: template)
 
-        // 2. Light and colour, for every clip she has not corrected herself.
-        for index in result.clips.indices {
-            let clip = result.clips[index]
-            if clip.hasAdjustments { continue }
-            let found = await AutoDirector.suggestAdjustments(for: clip, mediaFolder: mediaFolder)
-            result.clips[index].brightness = found.brightness
-            result.clips[index].contrast = found.contrast
-            result.clips[index].saturation = found.saturation
+        // 2. Light and colour, for every clip she has not corrected herself. Four clips are looked at
+        //    at the same time; each answer carries the place of its clip, so the order they finish in
+        //    does not matter.
+        let clipsNow: [Clip] = result.clips
+        let waiting: [Int] = clipsNow.indices.filter { !clipsNow[$0].hasAdjustments }
+        var position = 0
+        while position < waiting.count {
+            let upper = min(position + 4, waiting.count)
+            let batch: [Int] = Array(waiting[position..<upper])
+            position = upper
+            let found: [(Int, Double, Double, Double)] = await withTaskGroup(
+                of: (Int, Double, Double, Double).self,
+                returning: [(Int, Double, Double, Double)].self
+            ) { group in
+                for index in batch {
+                    let clip: Clip = clipsNow[index]
+                    group.addTask {
+                        let suggested = await AutoDirector.suggestAdjustments(for: clip, mediaFolder: mediaFolder)
+                        return (index, suggested.brightness, suggested.contrast, suggested.saturation)
+                    }
+                }
+                var all: [(Int, Double, Double, Double)] = []
+                for await item in group {
+                    all.append(item)
+                }
+                return all
+            }
+            for item in found {
+                result.clips[item.0].brightness = item.1
+                result.clips[item.0].contrast = item.2
+                result.clips[item.0].saturation = item.3
+            }
         }
 
         // 3. The shape, when she has not chosen one and the clips do not all stand the same way.

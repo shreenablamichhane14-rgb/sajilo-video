@@ -19,21 +19,42 @@ enum RenderLayerKind {
 }
 
 /// A photo of the project. The pixels are decoded upright (EXIF applied) and downscaled when a frame
-/// first needs them, then kept in a small shared cache, so a project with very many photos does not
-/// hold every one of them in memory at the same time.
+/// first needs them, or a little earlier by `warm()`, then kept in a small shared cache, so a project
+/// with very many photos does not hold every one of them in memory at the same time.
 final class RenderPhotoSource {
     let url: URL
     /// Longest side of the decoded picture in pixels.
     let maxPixel: Int
 
+    /// Guards `failed` and `warmAsked`. Held for an instant only, never while a picture is decoded.
     private let lock = NSLock()
     private var failed = false
+    private var warmAsked = false
 
     private static let cache: NSCache<NSString, CIImage> = {
         let cache = NSCache<NSString, CIImage>()
         cache.totalCostLimit = 128 * 1024 * 1024
         return cache
     }()
+
+    /// Photos are decoded ahead here, one after the other, away from the render queue.
+    private static let warmQueue = DispatchQueue(label: "sajilo.engine.photo.warm", qos: .userInitiated)
+
+    /// One lock for each picture and size (the cache key), shared by every source of that file: whoever
+    /// comes second waits for the decode that is running and then finds the picture in the cache.
+    private static let decodeTableLock = NSLock()
+    private static var decodeLocks: [String: NSLock] = [:]
+
+    private static func decodeLock(for name: String) -> NSLock {
+        decodeTableLock.lock()
+        defer { decodeTableLock.unlock() }
+        if let known = decodeLocks[name] { return known }
+        // A lock that is in use stays alive with its user; only this table forgets it.
+        if decodeLocks.count >= 256 { decodeLocks.removeAll() }
+        let made = NSLock()
+        decodeLocks[name] = made
+        return made
+    }
 
     /// nil when the file is not a readable picture.
     init?(url: URL, maxPixel: CGFloat) {
@@ -43,15 +64,40 @@ final class RenderPhotoSource {
         self.maxPixel = max(Int(maxPixel.rounded()), 64)
     }
 
+    /// Starts decoding the picture on the warm queue, once, so that it is ready when its first frame
+    /// comes. Returns at once. Changes nothing about the picture itself.
+    func warm() {
+        lock.lock()
+        let skip = warmAsked || failed
+        warmAsked = true
+        lock.unlock()
+        if skip { return }
+        RenderPhotoSource.warmQueue.async {
+            autoreleasepool {
+                _ = self.image()
+            }
+        }
+    }
+
     /// The upright picture with its origin at zero. nil when it cannot be decoded.
+    /// Safe from the render queue and the warm queue at the same time: the lock order is always the
+    /// picture's decode lock first, then `lock` for an instant, and `warm()` never takes the decode lock.
     func image() -> CIImage? {
-        let key = "\(maxPixel)|\(url.path)" as NSString
+        let name = "\(maxPixel)|\(url.path)"
+        let key = name as NSString
         if let hit = RenderPhotoSource.cache.object(forKey: key) { return hit }
 
         lock.lock()
         let knownBad = failed
         lock.unlock()
         if knownBad { return nil }
+
+        // A frame that needs the photo while it is being warmed waits here for that decode and does
+        // not start a second one.
+        let decoding = RenderPhotoSource.decodeLock(for: name)
+        decoding.lock()
+        defer { decoding.unlock() }
+        if let hit = RenderPhotoSource.cache.object(forKey: key) { return hit }
 
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -140,9 +186,13 @@ final class RenderInstruction: NSObject, AVVideoCompositionInstructionProtocol {
     let overlays: [RenderOverlay]
     /// Seconds of the whole finished video.
     let total: Double
+    /// The photos of the stretches that come next. They are not drawn here: the compositor only asks
+    /// them to decode ahead, so the first frame that shows them does not have to wait.
+    let upcoming: [RenderPhotoSource]
 
     init(timeRange: CMTimeRange, layers: [RenderLayer], transition: TransitionStyle, canvas: CGSize,
-         background: CanvasBackground, overlays: [RenderOverlay], total: Double) {
+         background: CanvasBackground, overlays: [RenderOverlay], total: Double,
+         upcoming: [RenderPhotoSource] = []) {
         self.timeRange = timeRange
         self.layers = layers
         self.transition = transition
@@ -150,6 +200,7 @@ final class RenderInstruction: NSObject, AVVideoCompositionInstructionProtocol {
         self.background = background
         self.overlays = overlays
         self.total = total
+        self.upcoming = upcoming
 
         // The tracks whose frames this stretch needs: each clip's own, and the backdrop video of a
         // green-screen clip.
@@ -242,6 +293,10 @@ final class FrameCompositor: NSObject, AVVideoCompositing {
 
         var frame = base
         if let instruction = request.videoCompositionInstruction as? RenderInstruction {
+            // The photos that come next start decoding now, on their own queue. Asking again is free.
+            for photo in instruction.upcoming {
+                photo.warm()
+            }
             let seconds = request.compositionTime.seconds
             var composed = FrameCompositor.compose(instruction, time: seconds.isFinite ? seconds : 0) { trackID in
                 return request.sourceFrame(byTrackID: trackID)

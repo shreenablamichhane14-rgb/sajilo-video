@@ -182,7 +182,122 @@ fileprivate enum RenderVolumeCurve {
     }
 }
 
-/// The mutable state of one build. Lives only inside `CompositionBuilder.build`.
+/// Opened files kept between builds. Every change to the video builds it again, and without this each
+/// build opened every file anew. A file is served from here only while its size, its date and its file
+/// number on the disk are the ones it had when it was opened: a file that is gone, or that was written
+/// again, is never served and is opened (or refused) exactly as if there were no shelf. A file that
+/// could not be opened is never put here.
+fileprivate enum RenderSourceShelf {
+    private struct KeptVideo {
+        let stamp: String
+        let source: RenderVideoSource
+    }
+
+    private struct KeptSound {
+        let stamp: String
+        let source: RenderAudioSource
+    }
+
+    private static let lock = NSLock()
+    private static var videos: [String: KeptVideo] = [:]
+    private static var sounds: [String: KeptSound] = [:]
+    private static let limit = 64
+
+    /// What tells one state of a file from another: its size, its date and its file number, read from
+    /// the disk at this moment. nil when the file is not there.
+    static func stamp(for url: URL) -> String? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let size = attributes[.size] as? NSNumber else { return nil }
+        var changed: Double = 0
+        if let date = attributes[.modificationDate] as? Date {
+            changed = date.timeIntervalSinceReferenceDate
+        }
+        var fileNumber: UInt64 = 0
+        if let number = attributes[.systemFileNumber] as? NSNumber {
+            fileNumber = number.uint64Value
+        }
+        return "\(size.int64Value)|\(changed)|\(fileNumber)"
+    }
+
+    /// The video kept for this path, when the file still has the stamp it was kept with.
+    static func video(at path: String, stamp: String) -> RenderVideoSource? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let kept = videos[path] else { return nil }
+        if kept.stamp == stamp { return kept.source }
+        videos[path] = nil
+        return nil
+    }
+
+    /// The sound kept for this path, when the file still has the stamp it was kept with.
+    static func sound(at path: String, stamp: String) -> RenderAudioSource? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let kept = sounds[path] else { return nil }
+        if kept.stamp == stamp { return kept.source }
+        sounds[path] = nil
+        return nil
+    }
+
+    static func keep(_ source: RenderVideoSource, at path: String, stamp: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        if videos.count >= limit { videos.removeAll() }
+        videos[path] = KeptVideo(stamp: stamp, source: source)
+    }
+
+    static func keep(_ source: RenderAudioSource, at path: String, stamp: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        if sounds.count >= limit { sounds.removeAll() }
+        sounds[path] = KeptSound(stamp: stamp, source: source)
+    }
+
+    /// Lets go of every file that is gone or was written again since it was opened, so a deleted file
+    /// is not held open by the shelf. A build that is using such a file keeps it alive by itself.
+    static func dropLost() {
+        lock.lock()
+        defer { lock.unlock() }
+        var lostVideos: [String] = []
+        for (path, kept) in videos {
+            if RenderSourceShelf.stamp(for: URL(fileURLWithPath: path)) != kept.stamp {
+                lostVideos.append(path)
+            }
+        }
+        for path in lostVideos {
+            videos[path] = nil
+        }
+        var lostSounds: [String] = []
+        for (path, kept) in sounds {
+            if RenderSourceShelf.stamp(for: URL(fileURLWithPath: path)) != kept.stamp {
+                lostSounds.append(path)
+            }
+        }
+        for path in lostSounds {
+            sounds[path] = nil
+        }
+    }
+
+    /// True when this file would be served from the shelf right now.
+    static func holds(_ url: URL) -> Bool {
+        guard let now = stamp(for: url) else { return false }
+        lock.lock()
+        defer { lock.unlock() }
+        if let kept = videos[url.path], kept.stamp == now { return true }
+        if let kept = sounds[url.path], kept.stamp == now { return true }
+        return false
+    }
+
+    static func clear() {
+        lock.lock()
+        videos.removeAll()
+        sounds.removeAll()
+        lock.unlock()
+    }
+}
+
+/// The mutable state of one build. Lives only inside `CompositionBuilder.build`. The files it opens
+/// come from `RenderSourceShelf` when they were opened before, and stay there for the next build.
 fileprivate final class RenderBuildSession {
     let composition = AVMutableComposition()
     let mediaFolder: URL
@@ -315,12 +430,42 @@ fileprivate final class RenderBuildSession {
         }
     }
 
+    /// A video file: from the shelf when it is still the very file that was opened before, otherwise
+    /// opened now and put on the shelf. nil, and nothing on the shelf, when it is gone or cannot be read.
+    private static func openVideoSource(url: URL) async -> RenderVideoSource? {
+        let stamp: String? = RenderSourceShelf.stamp(for: url)
+        if let known = stamp, let kept = RenderSourceShelf.video(at: url.path, stamp: known) {
+            return kept
+        }
+        guard let loaded = await RenderBuildSession.loadVideoSource(url: url) else { return nil }
+        // Kept only when the file did not change while it was being opened.
+        if let known = stamp, RenderSourceShelf.stamp(for: url) == known {
+            RenderSourceShelf.keep(loaded, at: url.path, stamp: known)
+        }
+        return loaded
+    }
+
+    /// A sound file, the same way.
+    private static func openAudioSource(url: URL) async -> RenderAudioSource? {
+        let stamp: String? = RenderSourceShelf.stamp(for: url)
+        if let known = stamp, let kept = RenderSourceShelf.sound(at: url.path, stamp: known) {
+            return kept
+        }
+        guard let loaded = await RenderBuildSession.loadAudioSource(url: url) else { return nil }
+        if let known = stamp, RenderSourceShelf.stamp(for: url) == known {
+            RenderSourceShelf.keep(loaded, at: url.path, stamp: known)
+        }
+        return loaded
+    }
+
+    /// A video of the project, opened once for this build. The session's own list keeps it (and with it
+    /// its asset) alive until the build ends, also when it came from the shelf.
     private func videoSource(fileName: String) async -> RenderVideoSource? {
         if fileName.isEmpty { return nil }
         if let known = videoSources[fileName] { return known }
         if unreadableFiles.contains(fileName) { return nil }
         let url = mediaFolder.appendingPathComponent(fileName)
-        if let loaded = await RenderBuildSession.loadVideoSource(url: url) {
+        if let loaded = await RenderBuildSession.openVideoSource(url: url) {
             videoSources[fileName] = loaded
             return loaded
         }
@@ -328,11 +473,12 @@ fileprivate final class RenderBuildSession {
         return nil
     }
 
-    /// A sound file, loaded once. The session keeps it (and with it its asset) until the build ends.
+    /// A sound file, opened once for this build. The session keeps it (and with it its asset) until
+    /// the build ends.
     private func audioSource(url: URL) async -> RenderAudioSource? {
         let key = url.path
         if let known = audioSources[key] { return known }
-        guard let loaded = await RenderBuildSession.loadAudioSource(url: url) else { return nil }
+        guard let loaded = await RenderBuildSession.openAudioSource(url: url) else { return nil }
         audioSources[key] = loaded
         return loaded
     }
@@ -341,7 +487,7 @@ fileprivate final class RenderBuildSession {
         if carrierWasLoaded { return carrier }
         carrierWasLoaded = true
         guard let url = Bundle.main.url(forResource: "carrier", withExtension: "mp4") else { return nil }
-        carrier = await RenderBuildSession.loadVideoSource(url: url)
+        carrier = await RenderBuildSession.openVideoSource(url: url)
         return carrier
     }
 
@@ -836,6 +982,20 @@ enum CompositionBuilder {
         return String(format: "%.4f", value)
     }
 
+    /// The photos these layers draw: a photo clip's own picture and the photo behind a green-screen clip.
+    private static func photoSources(of layers: [RenderLayer]) -> [RenderPhotoSource] {
+        var found: [RenderPhotoSource] = []
+        for layer in layers {
+            if let photo = layer.photo {
+                found.append(photo)
+            }
+            if let behind = layer.backdrop?.photo {
+                found.append(behind)
+            }
+        }
+        return found
+    }
+
     /// Builds everything needed to play or export the project.
     static func build(project: Project, mediaFolder: URL, options: RenderOptions) async throws -> BuiltComposition {
         guard !project.clips.isEmpty else { throw EngineError.emptyProject }
@@ -847,6 +1007,8 @@ enum CompositionBuilder {
         let shortSide: CGFloat = max(askedShortSide, 32)
         let renderSize = project.renderSize(shortSide: shortSide)
         let fps = max(options.fps, 1)
+        // Files that were deleted or written again since the last build leave the shelf first.
+        RenderSourceShelf.dropLost()
         let session = RenderBuildSession(mediaFolder: mediaFolder, renderSize: renderSize)
 
         // 1. Clips, in timeline order, exactly where the layout says.
@@ -919,6 +1081,14 @@ enum CompositionBuilder {
             throw EngineError.emptyProject
         }
 
+        // A photo that opens the video starts decoding now, on its own queue, while the sounds and the
+        // texts are still being prepared.
+        if let opening = placed.first?.layer {
+            for photo in photoSources(of: [opening]) {
+                photo.warm()
+            }
+        }
+
         // 2. Music, voice recordings and fun sounds go into their tracks.
         if let music = project.music {
             await session.placeMusic(music, totalTicks: totalTicks)
@@ -967,7 +1137,7 @@ enum CompositionBuilder {
             session.setMusicVolume(music, totalTicks: totalTicks, talk: talk)
         }
 
-        // 4. Overlays, drawn once, on the main actor.
+        // 4. Overlays, on the main actor. A text or sticker that an earlier build drew is not drawn again.
         let totalSeconds = RenderTime.seconds(ticks: totalTicks)
         let overlays = await OverlayRenderer.renderAll(project.overlays, canvas: renderSize, total: totalSeconds)
 
@@ -979,7 +1149,7 @@ enum CompositionBuilder {
             cutSet.insert(item.endTicks)
         }
         let cuts = cutSet.filter { $0 >= 0 && $0 <= totalTicks }.sorted()
-        var instructions: [RenderInstruction] = []
+        var pieces: [(range: CMTimeRange, layers: [RenderLayer])] = []
         if cuts.count >= 2 {
             for position in 0..<(cuts.count - 1) {
                 let from = cuts[position]
@@ -995,15 +1165,35 @@ enum CompositionBuilder {
                         layers.append(layer)
                     }
                 }
-                let style: TransitionStyle = layers.count >= 2 ? project.transition : .none
-                instructions.append(RenderInstruction(timeRange: RenderTime.range(fromTicks: from, toTicks: to),
-                                                      layers: layers,
-                                                      transition: style,
-                                                      canvas: renderSize,
-                                                      background: project.background,
-                                                      overlays: overlays,
-                                                      total: totalSeconds))
+                pieces.append((range: RenderTime.range(fromTicks: from, toTicks: to), layers: layers))
             }
+        }
+        // Each piece also names the photos of the two pieces after it, which it does not draw itself:
+        // the compositor has them decoded ahead, so a new photo does not hold up its first frame.
+        var instructions: [RenderInstruction] = []
+        for (position, piece) in pieces.enumerated() {
+            let own: [RenderPhotoSource] = photoSources(of: piece.layers)
+            var upcoming: [RenderPhotoSource] = []
+            var ahead = position + 1
+            while ahead < pieces.count && ahead <= position + 2 {
+                for photo in photoSources(of: pieces[ahead].layers) {
+                    let isOwn: Bool = own.contains(where: { $0 === photo })
+                    let isListed: Bool = upcoming.contains(where: { $0 === photo })
+                    if !isOwn && !isListed {
+                        upcoming.append(photo)
+                    }
+                }
+                ahead += 1
+            }
+            let style: TransitionStyle = piece.layers.count >= 2 ? project.transition : .none
+            instructions.append(RenderInstruction(timeRange: piece.range,
+                                                  layers: piece.layers,
+                                                  transition: style,
+                                                  canvas: renderSize,
+                                                  background: project.background,
+                                                  overlays: overlays,
+                                                  total: totalSeconds,
+                                                  upcoming: upcoming))
         }
         guard !instructions.isEmpty else { throw EngineError.emptyProject }
 
@@ -1034,5 +1224,24 @@ enum CompositionBuilder {
                                 duration: totalSeconds,
                                 renderSize: renderSize,
                                 structureKey: structureKey(for: project))
+    }
+}
+
+// MARK: - What is kept between builds
+
+extension CompositionBuilder {
+
+    /// Lets go of everything that is kept between builds: the opened video and sound files, and the
+    /// drawn texts and stickers. The editor calls it when it closes, so nothing outlives it. A build
+    /// that is running at that moment is not disturbed: it holds what it uses by itself.
+    static func forgetSources() {
+        RenderSourceShelf.clear()
+        OverlayRenderer.forgetDrawn()
+    }
+
+    /// True when the next build would take this video or sound file from what is kept, without opening
+    /// it again. Never true for a file that is gone or was written again. For the tests.
+    static func keepsSource(at url: URL) -> Bool {
+        return RenderSourceShelf.holds(url)
     }
 }

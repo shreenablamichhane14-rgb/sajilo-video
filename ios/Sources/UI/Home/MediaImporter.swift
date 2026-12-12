@@ -110,7 +110,8 @@ final class MediaImporter: ObservableObject {
     @Published private(set) var done: Int = 0
     /// Items in the running import.
     @Published private(set) var total: Int = 0
-    /// What the running `importPicked` has brought in so far. When she presses Stop, the screens keep these.
+    /// What the running `importPicked` has brought in so far, in the order she picked them.
+    /// When she presses Stop, the screens keep these.
     private(set) var arrived: [Clip] = []
 
     private var running = 0
@@ -119,38 +120,73 @@ final class MediaImporter: ObservableObject {
 
     /// Copies picked videos and photos into the project's media folder (ProjectStore.newMediaFile) and
     /// describes them with MediaProbe. Keeps the picked order. Items that fail are skipped.
-    /// `onEach` is called with every clip the moment it is in. When the calling task is cancelled
-    /// (the Stop button) it ends early: what came in before is in `arrived`, a file that comes in
-    /// after the cancel is thrown away.
+    /// Three items are fetched at a time: each one is its own work (its own hand-over from Photos, its
+    /// own file), so only the order of the result is kept, not the order of the work.
+    /// `onEach` is called once with every clip the moment it is in (this can be out of the picked
+    /// order). When the calling task is cancelled (the Stop button) it ends early: what came in
+    /// before is in `arrived`, in picked order, and a file that comes in after the cancel is thrown away.
     func importPicked(_ items: [PhotosPickerItem], projectID: UUID,
                       onEach: ((Clip) -> Void)? = nil) async -> [Clip] {
         begin(count: items.count)
         arrived = []
-        var clips: [Clip] = []
-        for item in items {
-            if Task.isCancelled { break }
-            let clip = await importOne(item, projectID: projectID)
-            if Task.isCancelled {
-                // Stop was pressed while this one was on its way: nobody waits for it any more.
-                // (The path is built by hand: `mediaFolder(for:)` would create the folder of a project
-                // that may have been deleted in the meantime.)
-                if let clip {
-                    let late = ProjectStore.shared.folder(for: projectID)
-                        .appendingPathComponent("media", isDirectory: true)
-                        .appendingPathComponent(clip.fileName)
-                    try? FileManager.default.removeItem(at: late)
+        let lanes = 3
+        let clips: [Clip] = await withTaskGroup(of: (Int, Clip?).self, returning: [Clip].self) { group in
+            // `places[n]` is the picked position of `found[n]`: the two arrays run side by side,
+            // sorted by picked position.
+            var places: [Int] = []
+            var found: [Clip] = []
+            var next = 0
+            while next < items.count && next < lanes && !Task.isCancelled {
+                let index = next
+                let item = items[index]
+                group.addTask {
+                    let clip = await self.importOne(item, projectID: projectID)
+                    return (index, clip)
                 }
-                break
+                next += 1
             }
-            if let clip {
-                clips.append(clip)
-                arrived.append(clip)
-                onEach?(clip)
+            // Cancelling the calling task cancels the lanes too. The ones still on their way are
+            // waited for, so that their files can be removed.
+            while let finished = await group.next() {
+                if Task.isCancelled {
+                    // Stop was pressed while this one was on its way: nobody waits for it any more.
+                    if let late = finished.1 {
+                        self.removeLateFile(of: late, projectID: projectID)
+                    }
+                    continue
+                }
+                if let clip = finished.1 {
+                    let spot = places.firstIndex(where: { $0 > finished.0 }) ?? places.count
+                    places.insert(finished.0, at: spot)
+                    found.insert(clip, at: spot)
+                    self.arrived = found
+                    onEach?(clip)
+                }
+                self.done += 1
+                if next < items.count {
+                    let index = next
+                    let item = items[index]
+                    group.addTask {
+                        let clip = await self.importOne(item, projectID: projectID)
+                        return (index, clip)
+                    }
+                    next += 1
+                }
             }
-            done += 1
+            return found
         }
         finish()
         return clips
+    }
+
+    /// Removes the file of a clip that came in after Stop was pressed.
+    /// (The path is built by hand: `mediaFolder(for:)` would create the folder of a project
+    /// that may have been deleted in the meantime.)
+    private func removeLateFile(of clip: Clip, projectID: UUID) {
+        let late = ProjectStore.shared.folder(for: projectID)
+            .appendingPathComponent("media", isDirectory: true)
+            .appendingPathComponent(clip.fileName)
+        try? FileManager.default.removeItem(at: late)
     }
 
     /// Moves a just-recorded video file into the media folder. Empty array when it fails.

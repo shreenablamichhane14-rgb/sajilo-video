@@ -131,15 +131,19 @@ private struct FilmstripCard: View {
     }
 }
 
-/// Loads the clip's still picture off the main thread and shows it once it is there.
+/// Loads the clip's still picture off the main thread and shows it once it is there. A still that
+/// is in memory already is in the card from the start, so the row does not blink grey when a tool
+/// opens or closes and the cards are made anew.
 private struct FilmstripPicture: View {
     let clip: Clip
     let mediaFolder: URL
-    @State private var picture: UIImage? = nil
+    @State private var picture: UIImage?
 
     init(clip: Clip, mediaFolder: URL) {
         self.clip = clip
         self.mediaFolder = mediaFolder
+        // A read of the memory cache only: nothing is decoded here.
+        _picture = State(initialValue: Thumbnailer.cached(for: clip, mediaFolder: mediaFolder, maxPixel: 320))
     }
 
     /// Changes when another still is needed: another file, or a new beginning after shortening.

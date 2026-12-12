@@ -113,7 +113,8 @@ struct FilterPanel: View {
         tiles = [:]
         saidAll = false
         let folder = vm.mediaFolder
-        guard let still = await Thumbnailer.image(for: clip, mediaFolder: folder, sourceTime: nil, maxPixel: 240) else {
+        // 320 pixels: the very still the film strip holds in memory, so nothing is decoded again.
+        guard let still = await Thumbnailer.image(for: clip, mediaFolder: folder, sourceTime: nil, maxPixel: 320) else {
             return
         }
         if Task.isCancelled { return }

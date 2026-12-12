@@ -15,13 +15,28 @@ final class AppSettings: ObservableObject {
         didSet { UserDefaults.standard.set(language.rawValue, forKey: "language") }
     }
 
+    /// True until a language was chosen once (the welcome page). False whenever a language is stored
+    /// or given as a launch argument, and always in the automated test.
+    @Published private(set) var needsWelcome: Bool
+
     private init() {
         if let raw = UserDefaults.standard.string(forKey: "language"), let saved = AppLanguage(rawValue: raw) {
             language = saved
+            needsWelcome = false
         } else {
             let preferred = Locale.preferredLanguages.first ?? "en"
             language = preferred.hasPrefix("ne") ? .nepali : .english
+            let arguments = CommandLine.arguments
+            needsWelcome = !arguments.contains("-uiTestSample") && !arguments.contains("-language")
         }
+    }
+
+    /// The answer on the welcome page. Stores the language, so the page never comes again.
+    func choose(_ picked: AppLanguage) {
+        // The page goes first: the language change then redraws the home page and not the welcome page.
+        needsWelcome = false
+        // `didSet` stores it even when it is the language the phone already showed.
+        language = picked
     }
 }
 

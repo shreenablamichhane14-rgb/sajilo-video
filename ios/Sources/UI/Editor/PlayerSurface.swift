@@ -43,6 +43,8 @@ struct EditorPreviewArea: View {
     /// Where it is now, while the finger moves.
     @State private var dragPoint: CGPoint? = nil
     @State private var lastSent: Date = Date.distantPast
+    /// The turning wheel. It means "wait", so it only shows when she really waits.
+    @State private var showSpinner: Bool = false
 
     init(vm: EditorViewModel) {
         _vm = ObservedObject(wrappedValue: vm)
@@ -76,7 +78,7 @@ struct EditorPreviewArea: View {
                                   y: picture.minY + point.y * picture.height)
                 }
                 touchLayer(picture: picture)
-                if vm.isBuilding {
+                if showSpinner {
                     spinner
                 }
                 if showsQuietLine {
@@ -85,6 +87,28 @@ struct EditorPreviewArea: View {
             }
         }
         .clipped()
+        .task(id: vm.isBuilding) {
+            await watchBuilding()
+        }
+    }
+
+    /// Runs again whenever `vm.isBuilding` changes. The wheel comes only after 0.4 s in which nothing
+    /// new came onto the preview: a quick change simply changes the picture, and while a slider or a
+    /// dragged text is followed picture by picture there is nothing to wait for.
+    @MainActor private func watchBuilding() async {
+        guard vm.isBuilding else {
+            if showSpinner { showSpinner = false }
+            return
+        }
+        var seen: Int = vm.previewsShown
+        while !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            if Task.isCancelled { return }
+            let now: Int = vm.previewsShown
+            let waiting: Bool = now == seen
+            seen = now
+            if showSpinner != waiting { showSpinner = waiting }
+        }
     }
 
     /// The phone's own volume is nearly off while she expects to hear something. Not while she

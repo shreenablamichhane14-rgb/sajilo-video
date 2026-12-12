@@ -150,17 +150,30 @@ final class SmokeUITests: XCTestCase {
         return !el(id).exists
     }
 
-    /// Scrolls the open panel up until the control shows.
+    /// Scrolls the open panel until the control shows: up or down, or, when the control already sits at
+    /// a height that shows but in a row that moves sideways (the text styles), that row to the side.
     private func revealInPanel(_ id: String) {
         let target = el(id)
         var tries = 0
         while tries < 10 && target.exists && !isOnScreen(target) {
             let done = el("panel.done")
             guard done.exists else { break }
-            let above = target.frame.midY < done.frame.maxY
-            let start = done.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 3.0))
-            let end = start.withOffset(CGVector(dx: 0, dy: above ? 140 : -140))
-            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
+            let frame = target.frame
+            let screen = app.frame
+            let heightShows = frame.midY > done.frame.maxY && frame.midY < screen.maxY - 4
+            if heightShows {
+                // Only its row has to move. The finger goes down in the middle of the screen, on that row.
+                let isToTheRight = frame.midX > screen.midX
+                let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
+                    .withOffset(CGVector(dx: 0, dy: frame.midY - screen.minY))
+                let end = start.withOffset(CGVector(dx: isToTheRight ? -170 : 170, dy: 0))
+                start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
+            } else {
+                let above = frame.midY < done.frame.maxY
+                let start = done.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 3.0))
+                let end = start.withOffset(CGVector(dx: 0, dy: above ? 140 : -140))
+                start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
+            }
             Thread.sleep(forTimeInterval: 0.5)
             tries += 1
         }

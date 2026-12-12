@@ -601,13 +601,32 @@ struct ExportFlowView: View {
     private func runExport(project: Project, folder: URL, quality: ExportQuality, url: URL,
                            alreadyInPhotos: Bool) async -> ExportOutcome {
         do {
-            try await VideoExporter.export(project: project, mediaFolder: folder, quality: quality, to: url,
-                                           progress: { value in
-                progress = value
-                if let free = ExportFlowView.freeBytes() {
-                    lowestFree = min(lowestFree, free)
+            // The smaller copy is made from the finished file when that is still on the phone:
+            // nothing of the video is read or drawn a second time, so the wait is short.
+            var copied = false
+            if quality == .small, let finished = mainURL,
+               FileManager.default.fileExists(atPath: finished.path) {
+                do {
+                    try await VideoExporter.shrink(fileAt: finished, to: url, progress: { value in
+                        noteProgress(value)
+                    })
+                    copied = true
+                } catch let error as EngineError {
+                    // The finished file could not be read: the copy is made from the video's own
+                    // pieces instead, as before. Every other fault is handled below.
+                    if case .missingMedia = error {
+                        copied = false
+                    } else {
+                        throw error
+                    }
                 }
-            })
+            }
+            if !copied {
+                try await VideoExporter.export(project: project, mediaFolder: folder, quality: quality, to: url,
+                                               progress: { value in
+                    noteProgress(value)
+                })
+            }
         } catch is CancellationError {
             return .stopped
         } catch let error as EngineError {
@@ -646,6 +665,15 @@ struct ExportFlowView: View {
         }
         let result = await putIntoPhotos(url)
         return .finished(url: url, photos: result, seconds: seconds)
+    }
+
+    /// Called about five times a second while a file is being made: the percent on screen, and the
+    /// least free room seen on the way.
+    private func noteProgress(_ value: Double) {
+        progress = value
+        if let free = ExportFlowView.freeBytes() {
+            lowestFree = min(lowestFree, free)
+        }
     }
 
     // MARK: A video that is in Photos already

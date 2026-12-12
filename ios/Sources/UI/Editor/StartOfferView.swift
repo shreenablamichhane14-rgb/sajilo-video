@@ -11,14 +11,32 @@ struct StartOfferView: View {
     @ObservedObject private var vm: EditorViewModel
     /// True while the phone makes the video.
     @State private var isWorking = false
+    /// The style used last time, nil when none. Read once when the question appears, so the tiles
+    /// keep their places while the phone makes the video.
+    @State private var lastID: String?
+
+    /// UserDefaults: the id of the style chosen last on this page. Not part of any saved video.
+    private static let lastKey = "offer.lastTemplate"
 
     init(vm: EditorViewModel) {
         _vm = ObservedObject(wrappedValue: vm)
+        _lastID = State(initialValue: StartOfferView.storedLastID())
     }
 
-    /// The styles two by two.
+    /// The style used last time. The automated test neither reads nor writes it: the test also runs
+    /// on the real phone and must see the fixed order and leave no choice of its own behind.
+    private static func storedLastID() -> String? {
+        if SampleSeeder.isUITest { return nil }
+        return UserDefaults.standard.string(forKey: StartOfferView.lastKey)
+    }
+
+    /// The styles two by two. The style used last time comes first.
     private var templateRows: [[VideoTemplate]] {
-        let all = TemplateLibrary.all
+        var all = TemplateLibrary.all
+        if let last = lastID, let found = all.firstIndex(where: { $0.id == last }), found > 0 {
+            let favourite = all.remove(at: found)
+            all.insert(favourite, at: 0)
+        }
         var rows: [[VideoTemplate]] = []
         var index = 0
         while index < all.count {
@@ -73,16 +91,20 @@ struct StartOfferView: View {
     }
 
     /// Two columns. The two tiles of a row are equally tall. A last tile alone takes the whole width.
+    /// The style used last time is the first tile, with the orange border and its own line.
     private var grid: some View {
         let rows = templateRows
+        let last = lastID
         return VStack(spacing: 10) {
             ForEach(0..<rows.count, id: \.self) { rowIndex in
                 HStack(alignment: .top, spacing: 10) {
                     ForEach(rows[rowIndex]) { template in
                         TemplateTile(symbol: template.symbol,
                                      title: T(template.titleEN, template.titleNE),
-                                     line: T(template.blurbEN, template.blurbNE),
-                                     isOn: false,
+                                     line: template.id == last
+                                         ? T("The same as last time", "अघिल्लो पटक जस्तै")
+                                         : T(template.blurbEN, template.blurbNE),
+                                     isOn: template.id == last,
                                      id: "offer.template." + template.id,
                                      action: { make(with: template) })
                     }
@@ -140,6 +162,10 @@ struct StartOfferView: View {
     /// Makes the whole video with a ready-made style (nil: the plain nice look), then plays it from the beginning.
     private func make(with template: VideoTemplate?) {
         guard !isWorking else { return }
+        // Remembered for the next new video. "Just make it nice" stores nothing, and neither does the test.
+        if let chosen = template, !SampleSeeder.isUITest {
+            UserDefaults.standard.set(chosen.id, forKey: StartOfferView.lastKey)
+        }
         isWorking = true
         vm.pause()
         let source = vm.project

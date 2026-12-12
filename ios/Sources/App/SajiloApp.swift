@@ -41,14 +41,17 @@ struct RootView: View {
     var body: some View {
         ZStack {
             Theme.bg.ignoresSafeArea()
-            if let id = router.openProjectID, let project = store.project(id: id) {
+            if settings.needsWelcome {
+                // Once, before anything else: which language she reads. Never in the automated test.
+                WelcomeView()
+            } else if let id = router.openProjectID, let project = store.project(id: id) {
                 EditorScreen(project: project)
                     .id(id)
             } else {
                 HomeView()
             }
         }
-        // A new language redraws everything (the language switch is on the home screen only).
+        // A new language redraws everything (the language is chosen on the welcome page and on the home screen only).
         .id(settings.language)
         .task {
             SampleSeeder.keepAwakeIfAsked()

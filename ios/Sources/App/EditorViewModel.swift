@@ -29,7 +29,8 @@ final class EditorViewModel: ObservableObject {
     /// The clip under the playhead. The clip tools (trim, speed, filter ...) work on this one.
     @Published private(set) var currentClipID: UUID?
     @Published private(set) var isPlaying = false
-    /// True while the preview is being prepared after a change.
+    /// True while the preview is being prepared after a change. While changes keep coming (a slider
+    /// is pulled) it stays true until the newest state is on the preview.
     @Published private(set) var isBuilding = false
     @Published private(set) var canUndo = false
     @Published private(set) var canRedo = false
@@ -47,6 +48,10 @@ final class EditorViewModel: ObservableObject {
     let clock = PlaybackClock()
     let player = AVPlayer()
     let mediaFolder: URL
+    /// Counts the pictures put on the preview while `isBuilding` stays true (a slider or a dragged text
+    /// is followed). Not published: the preview's "please wait" wheel reads it to see whether she is
+    /// really waiting.
+    private(set) var previewsShown = 0
 
     // MARK: Private state
 
@@ -54,8 +59,11 @@ final class EditorViewModel: ObservableObject {
     private var redoStack: [Project] = []
     private var coalesceKey: String?
     private var coalesceAt = Date.distantPast
+    /// The one preview build under way (its short wait included), nil when none.
     private var rebuildTask: Task<Void, Never>?
     private var saveTask: Task<Void, Never>?
+    /// Counts the states of the project a preview was asked for. A build remembers the count it was
+    /// made from: a different count at its end means that more changes are waiting.
     private var generation = 0
     private var structureKey: String?
     private var timeObserver: Any?
@@ -187,7 +195,8 @@ final class EditorViewModel: ObservableObject {
         if isPlaying { pause() } else { play() }
     }
 
-    /// Moves the playhead. Exact to the frame.
+    /// Moves the playhead. Exact to the frame (while the time slider is pulled the player may show a
+    /// near frame; the exact one is drawn when the finger lifts).
     func seek(to seconds: Double) {
         let t = min(max(seconds, 0), max(duration - 0.02, 0))
         setClock(t)
@@ -217,6 +226,9 @@ final class EditorViewModel: ObservableObject {
     func endScrub() {
         guard isScrubbing else { return }
         isScrubbing = false
+        // While the finger was down the player was allowed a near frame. Now the exact frame of the
+        // shown time is drawn, so Cut and Shorten work on exactly what she sees.
+        seek(to: clock.time)
         if resumeAfterScrub {
             resumeAfterScrub = false
             play()
@@ -231,7 +243,10 @@ final class EditorViewModel: ObservableObject {
         seekWanted = nil
         seekBusy = true
         let time = CMTime(seconds: t, preferredTimescale: 600)
-        player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+        // An exact frame is decoded from the key frame before it, too slow for every step of a pull.
+        // While the time slider is pulled the player may show a frame up to half a second away.
+        let slack: CMTime = isScrubbing ? CMTime(value: 300, timescale: 600) : CMTime.zero
+        player.seek(to: time, toleranceBefore: slack, toleranceAfter: slack) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 if self.seekWanted != nil {
@@ -528,6 +543,7 @@ final class EditorViewModel: ObservableObject {
         guard !isShutDown else { return }
         isShutDown = true
         rebuildTask?.cancel()
+        rebuildTask = nil
         saveTask?.cancel()
         player.pause()
         if let observer = timeObserver {
@@ -539,6 +555,7 @@ final class EditorViewModel: ObservableObject {
         routeObserver = nil
         volumeObserver = nil
         player.replaceCurrentItem(with: nil)
+        CompositionBuilder.forgetSources()
         ProjectStore.shared.save(project)
         ProjectStore.shared.cleanMedia(for: project)
     }
@@ -560,13 +577,16 @@ final class EditorViewModel: ObservableObject {
 
     // MARK: Preview
 
+    /// Asks for the preview of the project as it is now. A build that is already under way is never
+    /// thrown away: it ends, is shown when it fits the player, and the newest state is built after it.
+    /// So the picture follows a slider or a dragged text while the finger still moves.
     private func scheduleRebuild(delay: Double) {
-        rebuildTask?.cancel()
         generation += 1
-        let wanted = generation
-        let snapshot = project
-        let folder = mediaFolder
-        guard !snapshot.clips.isEmpty else {
+        // After the editor was left nothing is built any more.
+        guard !isShutDown else { return }
+        guard !project.clips.isEmpty else {
+            rebuildTask?.cancel()
+            rebuildTask = nil
             isBuilding = false
             structureKey = nil
             endObserver = nil
@@ -575,21 +595,68 @@ final class EditorViewModel: ObservableObject {
             return
         }
         isBuilding = true
+        // A build is under way (or in its short wait): it sees this change by `generation`.
+        if rebuildTask != nil { return }
+        startRebuild(delay: delay)
+    }
+
+    /// Starts the one build. Only `scheduleRebuild` and `rebuildEnded` call it, and only while
+    /// `rebuildTask` is nil.
+    private func startRebuild(delay: Double) {
+        let folder = mediaFolder
         rebuildTask = Task { [weak self] in
             if delay > 0 {
                 try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
             }
-            if Task.isCancelled { return }
-            do {
-                let built = try await CompositionBuilder.build(project: snapshot, mediaFolder: folder, options: RenderOptions.preview)
-                guard !Task.isCancelled, let self, wanted == self.generation, !self.isShutDown else { return }
-                self.install(built)
-            } catch {
-                guard !Task.isCancelled, let self, wanted == self.generation, !self.isShutDown else { return }
-                self.isBuilding = false
-                self.errorMessage = T("This video could not be opened.", "यो भिडियो खोल्न सकिएन।")
+            // The project is read only now, so every change that came during the short wait is in it.
+            guard !Task.isCancelled, let wanted = self?.generation, let snapshot = self?.project else { return }
+            let built: BuiltComposition? = try? await CompositionBuilder.build(project: snapshot, mediaFolder: folder,
+                                                                              options: RenderOptions.preview)
+            if Task.isCancelled {
+                // The editor was left while this was built: the build may have kept its files open
+                // again after `shutdown()` let them go.
+                if self?.isShutDown ?? true { CompositionBuilder.forgetSources() }
+                return
             }
+            self?.rebuildEnded(built, for: wanted)
         }
+    }
+
+    /// A build has ended; `built` is nil when it failed. `wanted` is the state of the project it was made from.
+    private func rebuildEnded(_ built: BuiltComposition?, for wanted: Int) {
+        rebuildTask = nil
+        guard !isShutDown else { return }
+        guard !project.clips.isEmpty else {
+            isBuilding = false
+            return
+        }
+        if wanted != generation {
+            // More changes came while this was built. A change of look only is shown at once, in place;
+            // anything else (and a build that failed) waits for the build of the newest state, which
+            // alone goes through `install`. `isBuilding` stays true and `pendingSeek` is not touched.
+            if let built, let item = player.currentItem, structureKey == built.structureKey {
+                item.videoComposition = built.videoComposition
+                item.audioMix = built.audioMix
+                previewsShown += 1
+                if !isPlaying { redrawFrame() }
+            }
+            startRebuild(delay: 0)
+            return
+        }
+        if let built {
+            install(built)
+        } else {
+            isBuilding = false
+            errorMessage = T("This video could not be opened.", "यो भिडियो खोल्न सकिएन।")
+        }
+    }
+
+    /// Draws the frame under the playhead again after the renderer was swapped. The playhead does
+    /// not move and `pendingSeek` is left alone.
+    private func redrawFrame() {
+        guard player.currentItem != nil else { return }
+        seekWanted = min(max(clock.time, 0), max(duration - 0.02, 0))
+        if !seekBusy { runSeek() }
     }
 
     private func install(_ built: BuiltComposition) {

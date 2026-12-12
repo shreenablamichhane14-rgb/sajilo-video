@@ -12,11 +12,25 @@ enum Thumbnailer {
         return store
     }()
 
+    /// The cover pictures of the saved videos (see `keptCover`), by the path of their file.
+    private static let coverCache: NSCache<NSString, UIImage> = {
+        let store = NSCache<NSString, UIImage>()
+        store.countLimit = 80
+        return store
+    }()
+
+    /// The name of the cover picture inside a project's own folder (beside project.json, not in media).
+    private static let coverFileName = "cover.jpg"
+
     // MARK: - Public
 
     /// Upright still picture of a clip. Video: at `sourceTime` seconds of the file (nil = its trimStart).
     /// Photo: the photo. Longest side at most `maxPixel`. Memory cached. nil when unreadable.
-    static func image(for clip: Clip, mediaFolder: URL, sourceTime: Double? = nil, maxPixel: CGFloat = 320) async -> UIImage? {
+    /// `tolerance`: how many seconds beside `sourceTime` the frame of a video may be. The 0.1 everyone
+    /// uses gives the frame that is shown; a larger value (for judging light, where any frame within a
+    /// second is as good) lets the phone take the nearest frame it can read quickly.
+    static func image(for clip: Clip, mediaFolder: URL, sourceTime: Double? = nil, maxPixel: CGFloat = 320,
+                      tolerance: Double = 0.1) async -> UIImage? {
         let url = mediaFolder.appendingPathComponent(clip.fileName)
         let pixel = max(16, maxPixel.rounded())
 
@@ -30,14 +44,36 @@ enum Thumbnailer {
 
         case .video:
             let seconds = clampedTime(sourceTime ?? clip.trimStart, duration: clip.sourceDuration)
-            let key = cacheKey(url: url, time: seconds, pixel: pixel)
-            if let hit = cache.object(forKey: key) { return hit }
+            let exactKey = cacheKey(url: url, time: seconds, pixel: pixel)
+            if let hit = cache.object(forKey: exactKey) { return hit }
+            // A still that may be a second off is kept under a key of its own, so that it never stands
+            // in for the exact frame the film strip or a panel asks for later (`cached` reads `exactKey`).
+            let slack = tolerance.isFinite ? max(tolerance, 0) : 0.1
+            let isNear = slack > 0.1
+            let nearKey: NSString = "\(exactKey)|near" as NSString
+            let key: NSString = isNear ? nearKey : exactKey
+            if isNear, let hit = cache.object(forKey: key) { return hit }
             guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-            let generator = makeGenerator(url: url, maxPixel: pixel, tolerance: 0.1)
+            let generator = makeGenerator(url: url, maxPixel: pixel, tolerance: slack)
             guard let still = await grabFrame(from: generator, at: seconds) else { return nil }
             let picture = UIImage(cgImage: still)
             cache.setObject(picture, forKey: key)
             return picture
+        }
+    }
+
+    /// The still `image` would give with its usual tolerance, but only when it is in memory already:
+    /// nothing is read and nothing is decoded, so a view can ask while it is being created and come
+    /// up with its picture in it. nil means "not made yet", ask `image`.
+    static func cached(for clip: Clip, mediaFolder: URL, sourceTime: Double? = nil, maxPixel: CGFloat = 320) -> UIImage? {
+        let url = mediaFolder.appendingPathComponent(clip.fileName)
+        let pixel = max(16, maxPixel.rounded())
+        switch clip.kind {
+        case .photo:
+            return cache.object(forKey: cacheKey(url: url, time: -1, pixel: pixel))
+        case .video:
+            let seconds = clampedTime(sourceTime ?? clip.trimStart, duration: clip.sourceDuration)
+            return cache.object(forKey: cacheKey(url: url, time: seconds, pixel: pixel))
         }
     }
 
@@ -119,6 +155,40 @@ enum Thumbnailer {
         let stamp = CMTime(value: Int64((seconds * 600).rounded()), timescale: 600)
         guard let result = try? await generator.image(at: stamp) else { return nil }
         return UIImage(cgImage: result.image)
+    }
+
+    // MARK: - Covers kept beside the project
+
+    /// The cover picture kept in a project's own folder (`ProjectStore.folder(for:)`), nil when none was
+    /// kept yet. From memory when it was shown before, otherwise one small file read: quick enough to
+    /// call while a card is being created, so the card comes up with its picture.
+    static func keptCover(in folder: URL) -> UIImage? {
+        let file = folder.appendingPathComponent(coverFileName)
+        let key = file.path as NSString
+        if let hit = coverCache.object(forKey: key) { return hit }
+        // Through Data, so the picture never reads from a file that is replaced or deleted later.
+        guard let data = try? Data(contentsOf: file), let picture = UIImage(data: data) else { return nil }
+        coverCache.setObject(picture, forKey: key)
+        return picture
+    }
+
+    /// True when the kept cover was made after the project was last changed (`modifiedAt`), so it
+    /// still shows the video as it is. False when there is no kept cover.
+    static func coverIsCurrent(in folder: URL, since modifiedAt: Date) -> Bool {
+        let file = folder.appendingPathComponent(coverFileName)
+        guard let values = try? file.resourceValues(forKeys: [.contentModificationDateKey]),
+              let made = values.contentModificationDate else { return false }
+        return made >= modifiedAt
+    }
+
+    /// Keeps a freshly made cover: in memory at once, and as a small JPEG beside the project, where
+    /// deleting the video removes it and cleaning the media folder leaves it alone.
+    static func keepCover(_ picture: UIImage, in folder: URL) {
+        let file = folder.appendingPathComponent(coverFileName)
+        coverCache.setObject(picture, forKey: file.path as NSString)
+        if let data = picture.jpegData(compressionQuality: 0.8) {
+            try? data.write(to: file, options: .atomic)
+        }
     }
 
     // MARK: - Helpers

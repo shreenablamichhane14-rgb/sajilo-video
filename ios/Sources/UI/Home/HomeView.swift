@@ -566,12 +566,18 @@ private struct HomeProjectCard: View {
 }
 
 /// The cover picture of one saved video. Its own view so that each card loads its picture by
-/// itself, and loads it again when the video was changed.
+/// itself, and loads it again when the video was changed. The picture is kept beside the project
+/// (`Thumbnailer.keptCover`), so the card comes up with it and an unchanged video is never built again.
 private struct HomeProjectCover: View {
     let project: Project
     @State private var image: UIImage?
 
     private let side: CGFloat = 104
+
+    @MainActor init(project: Project) {
+        self.project = project
+        _image = State(initialValue: Thumbnailer.keptCover(in: ProjectStore.shared.folder(for: project.id)))
+    }
 
     var body: some View {
         Theme.cardHi
@@ -598,12 +604,17 @@ private struct HomeProjectCover: View {
             image = nil
             return
         }
+        // The cover that is showing was made after the last change: nothing to build.
+        let home = ProjectStore.shared.folder(for: project.id)
+        if image != nil, Thumbnailer.coverIsCurrent(in: home, since: project.modifiedAt) { return }
+        // Changed since (or never made): the old cover stays on the card until the new one is ready.
         let folder = ProjectStore.shared.mediaFolder(for: project.id)
         let time = min(0.5, project.totalDuration * 0.25)
         let picture = await Thumbnailer.projectFrame(project: project, mediaFolder: folder, at: time, shortSide: 240)
         if Task.isCancelled { return }
         if let picture {
             image = picture
+            Thumbnailer.keepCover(picture, in: home)
         }
     }
 }
