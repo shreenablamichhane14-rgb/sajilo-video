@@ -49,7 +49,7 @@ ids or home paths in any committed file, and never commit `build_artifacts/` (it
 | `tools/sideload.py` | Drives Sideloadly on Windows to install an IPA over USB |
 | `tools/phone_test.py` | Runs the tap-through on the real iPhone over USB and pulls its screenshots |
 | `tools/expiry.py` | Reads from the phone when the free signature ends (exit 1 when under 48 hours are left) |
-| `tools/phone_pairing.py` | Makes the one-time remote pairing file an on-phone renewal tool needs (Known Issue 1). Its conversion is tested; the pairing itself has not been run on a phone yet |
+| `tools/phone_pairing.py` | Makes the one-time remote pairing file an on-phone renewal tool needs (Known Issue 1), and with `--check-network` tries that pairing over the phone's network port. Conversion and failure paths are tested; neither has been run on a phone yet |
 | `tools/make_media.sh`, `make_icon.py`, `make_sfx.py` | How the bundled media, the icon and the launch logo were made |
 | `CREDITS.md` | Licences of the bundled and downloadable music and sounds (Creative Commons Attribution needs them shown; the app shows them under Help) |
 
@@ -94,7 +94,8 @@ CI runners, as measured:
 - 2026-12-12: the 7 days were looked into (Known Issue 1). `tools/expiry.py` reads the real end date from
   the phone; Sideloadly's background helper was seen to renew the app by itself over the cable (forced once:
   eight minutes, no window, no password); `tools/sideload.py` now prints the version it read back from the
-  phone beside INSTALLED.
+  phone beside INSTALLED. For renewal on the phone itself `tools/phone_pairing.py` was written and the
+  route was read through in SideStore's source; nothing of it is on the phone yet.
 - 2026-12-12, 1.5 "delights and finish" (`72a96ca`): the Home page carries the app's sign and greets her by
   the time of day with the number of videos she has made; when a video is saved, paper falls once, the tick
   pops in and a line of praise stands above the title; every second photo steps back instead of coming
@@ -138,29 +139,47 @@ CI runners, as measured:
 
 ## Known Issues / Next Steps
 1. The free signature runs out 7 days after each install or renewal (`python tools/expiry.py` reads the end
-   date from the phone). The owner's rules, 2026-12-12: no paid routes, and the renewal should happen on the
-   phone itself. What was established that day:
+   date from the phone). The owner's rules, 2026-12-12: no paid routes, and the phone itself must renew,
+   because the maintainer's PC will not be there for it. What was established that day:
    - Nothing on the phone can move the date: it sits inside the profile Apple signed. An expired app keeps
      its videos and installing over it brings them back. Deleting the app icon is the only thing that loses
      them.
    - Sideloadly renews by itself. Every install is enrolled, and its background helper (it starts with
      Windows) signs and installs again from day three whenever it sees the phone on the cable. Proven once
      by making the install look 100 hours old: renewed in eight minutes, no window, no password. Over Wi-Fi
-     it was not seen working (the PC does not see the phone).
-   - On the phone itself only SideStore can renew with a free Apple ID. Prepared, NOT set up yet. Its usual
-     helper app (LocalDevVPN) left the App Store on 2026-12-10 and building it needs a paid account, so the
-     free way left is the official WireGuard app with SideStore's built-in proxy, which SideStore's own docs
-     call outdated (the code is still in its newest build, with "WireGuard Server Parameters" under
-     Connection Config). It also needs a pairing file made once on a computer (`tools/phone_pairing.py`:
-     over the cable, with pymobiledevice3, no question on the phone), a sign-in workaround (SideStore
-     issues 1745 and 1790), and a Shortcuts automation for the weekly refresh. SideStore gives an app the
-     bundle id `<original>.<team id>`, the same as Sideloadly, so installing the IPA through it replaces
-     the app in place and the videos stay. The owner must be at the phone for it: App Store, "Allow
-     VPN", the Apple ID password.
-   - One free Apple ID cannot have two automatic renewers: SideStore replaces the signing certificate that
-     Sideloadly made. Once SideStore renews, switch Sideloadly's automatic renewal off for this app and keep
-     the PC as the manual rescue.
-   - A web app would never expire (no signature), but it would be another program, not this one.
+     it was not seen working (the PC does not see the phone). This is only the stopgap until the phone
+     renews itself.
+   - On the phone itself only SideStore can renew with a free Apple ID. Prepared, NOT set up and NOT proven
+     yet. It is free and needs the owner at the phone once (App Store, "Allow VPN", the Apple ID
+     password). The parts, as read in the source of its newest build (the nightly of 2026-10-27,
+     `cd260851`):
+     - A loopback tunnel. Its usual helper app (LocalDevVPN) left the App Store on 2026-12-10 and
+       building it needs a paid account, so the free way left is the official WireGuard app with
+       SideStore's built-in proxy. That proxy is off by default (Settings > Advanced > User
+       Customizations; `enableEMPforWireguard` in the source) and SideStore's docs call the method
+       outdated. If the tunnel is not found, type the Device IP 10.7.0.1 under Connection Config.
+     - A remote pairing file made once on a computer: `tools/phone_pairing.py` (over the cable, with
+       pymobiledevice3, no question on the phone). Its four keys are the ones SideStore's library reads.
+       `--check-network` then tries the pairing over the phone's network port, the door SideStore
+       uses, so a refused pairing shows up from the PC in two minutes. A fresh SideStore does not pick
+       the file up by itself: choose it once on its import page.
+     - Sign-in. Apple refuses the client label this build sends by itself. In its Anisette settings
+       choose the server `mac-ani.jkcoxson.com`, press Fetch, then "Save as Overrides" (SideStore issues
+       1745 and 1790).
+     - A Shortcuts automation that runs "Refresh All Apps" every day while the phone is on Wi-Fi. The
+       action works in the background for 27 seconds and then asks to go on in the app.
+
+     The one public report from the same iOS version (SideStore issue 1816, 2026-12-11, unanswered) had
+     the tunnel working and the pairing file refused, so this is a try, not a promise. It counts as done
+     only when the phone has renewed with the cable out, and again on a later day with nobody touching
+     it (`python tools/expiry.py` shows the new signing time).
+   - SideStore gives an app the bundle id `<original>.<team id>`, the same as Sideloadly, so installing
+     the IPA through it replaces the app in place and the videos stay.
+   - One free Apple ID should not have two automatic renewers. At sign-in SideStore asks what to do with
+     the certificate Sideloadly made: keeping it makes Apple issue a second one and breaks nothing that
+     works today. Once SideStore has renewed, switch Sideloadly's automatic renewal off for this app.
+   - If the phone cannot renew itself: a small always-on computer near the phone could renew it over
+     Wi-Fi (free, no laptop; not built), or a web app, which never expires but would be another program.
 2. Not built from the polish review: 52 (the phone's Larger Text setting for the reading lines), 55 (VoiceOver
    names for choices and sliders), 60 (falling paper and flowers inside the birthday and festival videos).
 3. A video that got a voice-over with the build of the first evening has its clips at 0.25 and its music at

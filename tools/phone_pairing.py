@@ -25,10 +25,18 @@ The older way, when the service of step 2 is missing: open a tunnel in an elevat
 The file is a private key for talking to this one phone. Keep it out of the repo (the script refuses
 to write inside it) and delete it from the PC once it is on the phone.
 
+A check worth two minutes before any setting up on the phone: `--check-network` verifies the saved
+pairing over the phone's network pairing service (PC and phone on the same Wi-Fi, phone unlocked). That
+is the door an on-phone tool knocks on through its loopback tunnel, with the same key. A pairing the
+phone refuses there will be refused on the phone too; one it accepts leaves only the tunnel to prove.
+It never pairs anew, so the phone asks nothing. Exit 0 accepted, 1 refused, 2 the phone was not reached.
+
   python tools/phone_pairing.py --out C:/somewhere/private
   python tools/phone_pairing.py --out C:/somewhere/private --push <bundle id of the tool>
   python tools/phone_pairing.py --out C:/somewhere/private --convert-only     # reuse the saved record
   python tools/phone_pairing.py --out C:/somewhere/private --rsd HOST PORT    # the older way
+  python tools/phone_pairing.py --check-network                               # find the phone by itself
+  python tools/phone_pairing.py --check-network 192.168.1.23                  # or give its Wi-Fi address
 """
 from __future__ import annotations
 
@@ -45,6 +53,9 @@ ROOT = Path(__file__).resolve().parent.parent
 # The name SideStore itself stores a remote pairing under (its AppConstants.Pairing.remotePairingFileName).
 OUT_NAME = "PairingFile_RemoteRP.plist"
 TUNNEL_SERVICE = "com.apple.internal.dt.coredevice.untrusted.tunnelservice"
+# Where a phone's network pairing service listens when it is not found by its announcement.
+REMOTE_PAIRING_PORT = 49152
+SEARCH_SECONDS = 8.0
 
 
 def refuse_inside_repo(folder: Path) -> None:
@@ -109,6 +120,82 @@ async def pair_over_tunnel(host: str, port: int) -> tuple[str, bool]:
         await rsd.close()
 
 
+def saved_identifier() -> str | None:
+    """The phone identifier of the newest remote pairing record on this PC."""
+    from pymobiledevice3.pair_records import iter_remote_pair_records_by_identifier
+
+    newest = max(iter_remote_pair_records_by_identifier(), key=lambda item: item[1].stat().st_mtime, default=None)
+    return newest[0] if newest else None
+
+
+async def verify_at(identifier: str, host: str, port: int) -> bool:
+    """Pair-verify at one address with the saved record. Never pairs anew, so the phone asks nothing."""
+    from pymobiledevice3.remote.tunnel_service import RemotePairingTunnelService
+
+    service = RemotePairingTunnelService(identifier, host, port)
+    try:
+        await service.connect(autopair=False)
+        return is_verified(service)
+    finally:
+        await service.close()
+
+
+async def check_over_network(identifier: str, host: str | None, port: int) -> tuple[str, str]:
+    """Check the saved pairing over the phone's network pairing service.
+
+    Returns ("verified" | "refused" | "unseen", a few words on where it was tried).
+    """
+    if host:
+        return ("verified" if await verify_at(identifier, host, port) else "refused"), "at the address given"
+
+    from pymobiledevice3.bonjour import iter_browse_remotepairing
+    from pymobiledevice3.remote.tunnel_service import _match_remote_pair_record
+
+    alt_irk = newest_record(identifier).get("peer_alt_irk")
+    if not isinstance(alt_irk, bytes):
+        return "unseen", "the record has no identity key to recognise the phone by: give its Wi-Fi address"
+    reached = False
+    answers = iter_browse_remotepairing(timeout=SEARCH_SECONDS)
+    try:
+        async for answer in answers:
+            # The phone proves who it is with a tag made from the identity key it gave when pairing.
+            if _match_remote_pair_record(answer, {identifier: alt_irk}) is None:
+                continue
+            for address in answer.addresses:
+                try:
+                    if await verify_at(identifier, address.full_ip, answer.port):
+                        return "verified", f"found by its announcement, port {answer.port}"
+                    reached = True
+                except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError):
+                    continue  # one of its addresses that this PC cannot reach: try the next
+    finally:
+        await answers.aclose()
+    if reached:
+        return "refused", "found by its announcement"
+    return "unseen", "no announcement from the phone on this network: give its Wi-Fi address"
+
+
+def run_network_check(host: str | None, port: int) -> int:
+    identifier = saved_identifier()
+    if identifier is None:
+        print("No remote pairing record was found on this PC. Pair first (run with --out).")
+        return 2
+    try:
+        outcome, where = asyncio.run(check_over_network(identifier, host, port))
+    except SystemExit:
+        raise
+    except Exception as problem:  # noqa: BLE001 - no route, closed port, timeout: all "not reached"
+        print(f"The phone's network pairing port did not answer: {type(problem).__name__}: {str(problem)[:120]}")
+        return 2
+    words = {
+        "verified": "ACCEPTED: the phone took this PC's pairing over its network port",
+        "refused": "REFUSED: the phone answered on its network port but did not take the pairing",
+        "unseen": "NOT REACHED: the phone was not found",
+    }
+    print(f"{words[outcome]} ({where}).")
+    return {"verified": 0, "refused": 1, "unseen": 2}[outcome]
+
+
 def newest_record(identifier: str | None) -> dict[str, Any]:
     """The remote pairing record pymobiledevice3 keeps for the phone."""
     from pymobiledevice3.common import get_home_folder
@@ -151,12 +238,19 @@ def push(bundle: str, local: Path) -> bool:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Make the remote pairing file for an on-phone renewal tool.")
-    parser.add_argument("--out", type=Path, required=True, help="a folder outside the project")
+    parser.add_argument("--out", type=Path, help="a folder outside the project (needed unless --check-network)")
     parser.add_argument("--rsd", nargs=2, metavar=("HOST", "PORT"), help="pair through a tunnel instead (Trust tap)")
     parser.add_argument("--push", metavar="BUNDLE", help="also copy the file into this app's Documents")
     parser.add_argument("--convert-only", action="store_true", help="do not pair, convert the saved record")
+    parser.add_argument("--check-network", nargs="?", const="", metavar="HOST",
+                        help="only check the saved pairing over the phone's network port (HOST: its Wi-Fi address)")
+    parser.add_argument("--port", type=int, default=REMOTE_PAIRING_PORT, help="the port to use with HOST")
     args = parser.parse_args()
 
+    if args.check_network is not None:
+        return run_network_check(args.check_network or None, args.port)
+    if args.out is None:
+        parser.error("--out is needed to write the pairing file")
     refuse_inside_repo(args.out)
     identifier: str | None = None
     if not args.convert_only:
