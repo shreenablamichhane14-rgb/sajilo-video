@@ -27,9 +27,18 @@ private struct SplitPanelPlace: View {
 struct SplitPanel: View {
     @ObservedObject var vm: EditorViewModel
     @State private var result: SplitPanelResult = .nothing
+    /// When the last cut or removal worked.
+    @State private var doneAt: Date = Date.distantPast
 
     init(vm: EditorViewModel) {
         self.vm = vm
+    }
+
+    /// True for 1.5 seconds after a cut or removal that worked. A second touch of the same finger then
+    /// does nothing, so the green line stays and nothing more is cut off.
+    private var justDone: Bool {
+        let worked = result == .done || result == .removedBefore || result == .removedAfter
+        return worked && Date().timeIntervalSince(doneAt) < 1.5
     }
 
     var body: some View {
@@ -91,9 +100,11 @@ struct SplitPanel: View {
     }
 
     private func cut() {
+        if justDone { return }
         vm.pause()
         if vm.splitAtPlayhead() {
             result = .done
+            doneAt = Date()
             Haptics.success()
         } else {
             result = .tooClose
@@ -102,9 +113,11 @@ struct SplitPanel: View {
     }
 
     private func remove(before: Bool) {
+        if justDone { return }
         vm.pause()
         if vm.removePartOfCurrentClip(beforePlayhead: before) {
             result = before ? .removedBefore : .removedAfter
+            doneAt = Date()
             Haptics.success()
         } else {
             result = .tooClose

@@ -96,6 +96,9 @@ The clip tools work on `vm.currentClip` (the clip under the playhead); it can be
   or a new pick creates a project with `store.createProject()`, imports with `MediaImporter`, sets
   `project.clips`, `store.save(project)`, then `router.open(project.id)`. If nothing could be imported delete
   the empty project again and say so. While importing show `LoadingOverlay` ("Getting your videos ready 2 of 5").
+  After 20 seconds of waiting for picked items the overlay adds a line about iCloud and a "Stop" button
+  `loading.stop`: what already came in is kept and opens, with nothing in yet the new video is removed again
+  (since 1.3). Up to 60 items can be picked. Each card also says how much room the video takes on the phone.
 - `MediaImporter.swift` (exact API, other agents call it):
   ```swift
   struct ImportedSound { let fileName: String; let duration: Double; let title: String }
@@ -255,6 +258,12 @@ Changed after the first try on a real phone (2026-12-11): one tap, no choices.
   (720p, also into Photos, line `export.smallDone`). If Photos refuses: "Allow it in Settings" `export.settings`
   and "Try again" `export.saveAgain` (no new export). A failed export: `export.failed`, `export.retry`,
   `export.close`. In the UI test (`SampleSeeder.isUITest`) Photos is never asked.
+  Since 1.3: the room on the phone is checked before the wait; a clip whose file is lost stops the save with
+  words that say which box to delete (`RenderOptions.failOnMissing`, the preview stays forgiving); work that
+  the lock button or another app stopped starts again by itself when she is back; a finished file that Photos
+  did not take is remembered, so the next Save only asks Photos again; a short tune plays when the video
+  itself is saved. The screen stays on through `StayAwake` (Theme.swift): `hold()` and `letGo()` around slow
+  work, and every button press keeps it on for five more minutes. Never set `isIdleTimerDisabled` directly.
 - `PhotoSaver.swift`: `save(videoAt:) async -> Bool` and `isRefused() -> Bool`. Videos recorded with the in-app
   camera are also saved to Photos right after recording (Home and AddMediaSheet).
 

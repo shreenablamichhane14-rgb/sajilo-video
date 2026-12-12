@@ -41,6 +41,8 @@ final class EditorViewModel: ObservableObject {
     @Published var selectedOverlayID: UUID?
     /// A problem to show in an alert. Set it back to nil when shown.
     @Published var errorMessage: String?
+    /// True while the phone's own volume is at 0, 1 or 2 of its 16 steps: she would hear nothing.
+    @Published private(set) var phoneIsQuiet = false
 
     let clock = PlaybackClock()
     let player = AVPlayer()
@@ -58,6 +60,13 @@ final class EditorViewModel: ObservableObject {
     private var structureKey: String?
     private var timeObserver: Any?
     private var endObserver: AnyCancellable?
+    /// A call, an alarm or another app took the sound away.
+    private var interruptionObserver: AnyCancellable?
+    /// The earphones came out.
+    private var routeObserver: AnyCancellable?
+    private var volumeObserver: AnyCancellable?
+    /// The "changes cannot be kept" message is said once per sitting, not after every change.
+    private var saidSaveFailed = false
     private var isScrubbing = false
     private var resumeAfterScrub = false
     private var seekBusy = false
@@ -76,6 +85,16 @@ final class EditorViewModel: ObservableObject {
         self.mediaFolder = ProjectStore.shared.mediaFolder(for: project.id)
         player.actionAtItemEnd = .pause
         configureAudioSession()
+        // The silent switch does not mute this app, but the phone's own volume can be at zero.
+        volumeObserver = AVAudioSession.sharedInstance().publisher(for: \.outputVolume)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] level in
+                let quiet: Bool = level < 0.13
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    if self.phoneIsQuiet != quiet { self.phoneIsQuiet = quiet }
+                }
+            }
         let interval = CMTime(value: 1, timescale: 20)
         timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
             let seconds = time.seconds
@@ -83,10 +102,35 @@ final class EditorViewModel: ObservableObject {
                 self?.tick(seconds)
             }
         }
+        // When the system stops the sound (a call, an alarm, earphones pulled out) the button must go
+        // back to "Play", so every press does what the button says.
+        interruptionObserver = NotificationCenter.default
+            .publisher(for: AVAudioSession.interruptionNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] note in
+                let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+                let began: Bool = raw == AVAudioSession.InterruptionType.began.rawValue
+                guard began else { return }
+                Task { @MainActor [weak self] in
+                    self?.pause()
+                }
+            }
+        routeObserver = NotificationCenter.default
+            .publisher(for: AVAudioSession.routeChangeNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] note in
+                let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+                let unplugged: Bool = raw == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue
+                guard unplugged else { return }
+                Task { @MainActor [weak self] in
+                    self?.pause()
+                }
+            }
         scheduleRebuild(delay: 0)
     }
 
-    /// Sound plays even when the phone's silent switch is on. Call again after recording a voice.
+    /// Sound plays even when the phone's silent switch is on. Call again after recording a voice
+    /// and after the camera, which can leave the session in a recording category.
     func configureAudioSession() {
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: .moviePlayback, options: [])
@@ -491,6 +535,9 @@ final class EditorViewModel: ObservableObject {
             timeObserver = nil
         }
         endObserver = nil
+        interruptionObserver = nil
+        routeObserver = nil
+        volumeObserver = nil
         player.replaceCurrentItem(with: nil)
         ProjectStore.shared.save(project)
         ProjectStore.shared.cleanMedia(for: project)
@@ -502,6 +549,12 @@ final class EditorViewModel: ObservableObject {
             try? await Task.sleep(nanoseconds: 600_000_000)
             guard !Task.isCancelled, let self else { return }
             ProjectStore.shared.save(self.project)
+            // A full phone must not swallow her work without a word. Said once, not after every change.
+            if ProjectStore.shared.lastSaveFailed, !self.saidSaveFailed {
+                self.saidSaveFailed = true
+                self.errorMessage = T("The phone is full, so your changes cannot be kept. Delete some old photos or videos.",
+                                      "फोन भरिएकोले तपाईंले गरेका परिवर्तन सेभ हुन सकेनन्। केही पुराना फोटो वा भिडियो हटाउनुहोस्।")
+            }
         }
     }
 

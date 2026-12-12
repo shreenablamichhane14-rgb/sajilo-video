@@ -2,6 +2,7 @@ import Foundation
 
 /// Saves the person's videos-in-progress. One folder per project in Documents/Projects:
 /// `project.json` plus a `media` folder with copies of the videos, photos and sounds it uses.
+/// The folder stays out of the phone's backup: the copies are large, and a finished video is in Photos.
 @MainActor
 final class ProjectStore: ObservableObject {
     static let shared = ProjectStore()
@@ -9,12 +10,30 @@ final class ProjectStore: ObservableObject {
     /// Newest first.
     @Published private(set) var projects: [Project] = []
 
+    /// True when the last `save` could not put the project on the phone (as a rule: the phone is full).
+    private(set) var lastSaveFailed = false
+
+    /// Where the id of the project that is being filled by an import is kept until the import is over.
+    static let pendingImportKey = "import.pendingProject"
+
     private let root: URL
 
     private init() {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         root = docs.appendingPathComponent("Projects", isDirectory: true)
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        // The copies of her clips are many gigabytes: they must not fill the phone's backup.
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        var target = root
+        try? target.setResourceValues(values)
+        // Copies the photo picker handed over for an import that never ended. Nothing is being
+        // imported while the app starts, so every one of them is a leftover.
+        let tmp = FileManager.default.temporaryDirectory
+        let waiting = (try? FileManager.default.contentsOfDirectory(at: tmp, includingPropertiesForKeys: nil)) ?? []
+        for url in waiting where url.lastPathComponent.hasPrefix("picked-") {
+            try? FileManager.default.removeItem(at: url)
+        }
         loadAll()
     }
 
@@ -65,14 +84,32 @@ final class ProjectStore: ObservableObject {
         return project
     }
 
+    /// Says which project an import is filling right now, nil when the import is over. When the phone
+    /// closes the app in the middle, the next start finds the id and removes that project if it is
+    /// still empty (see `loadAll`).
+    func markImporting(_ id: UUID?) {
+        if let id = id {
+            UserDefaults.standard.set(id.uuidString, forKey: ProjectStore.pendingImportKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: ProjectStore.pendingImportKey)
+        }
+    }
+
     func save(_ project: Project) {
         var p = project
         p.modifiedAt = Date()
         let dir = folder(for: p.id)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var stored = false
         if let data = try? JSONEncoder().encode(p) {
-            try? data.write(to: dir.appendingPathComponent("project.json"), options: .atomic)
+            do {
+                try data.write(to: dir.appendingPathComponent("project.json"), options: .atomic)
+                stored = true
+            } catch {
+                print("SAJILO-STORE: the project could not be written: \(error)")
+            }
         }
+        lastSaveFailed = !stored
         var list = projects.filter { $0.id != p.id }
         list.insert(p, at: 0)
         projects = list
@@ -115,8 +152,33 @@ final class ProjectStore: ObservableObject {
                 try? FileManager.default.removeItem(at: folder(for: leftover.id))
             }
             found = found.filter { !$0.isSample }
+            // An import that was cut short (the phone closed the app in the middle) leaves the project it
+            // was filling. Only that one project is removed, and only when nothing reached it: never a
+            // project that merely reads as empty.
+            if let pending = UserDefaults.standard.string(forKey: ProjectStore.pendingImportKey) {
+                UserDefaults.standard.removeObject(forKey: ProjectStore.pendingImportKey)
+                if let ghost = found.first(where: { $0.id.uuidString == pending }), ghost.clips.isEmpty {
+                    try? FileManager.default.removeItem(at: folder(for: ghost.id))
+                    found.removeAll { $0.id == ghost.id }
+                }
+            }
         }
         projects = found.sorted { $0.modifiedAt > $1.modifiedAt }
+    }
+
+    /// The room a folder takes on the phone, in bytes: every file in it and in the folders inside it.
+    /// 0 for a folder that is not there. It reads the disk, so call it off the main thread.
+    nonisolated static func bytes(in folder: URL) -> Int64 {
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey]
+        guard let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: Array(keys)) else {
+            return 0
+        }
+        var total: Int64 = 0
+        for case let url as URL in walker {
+            guard let values = try? url.resourceValues(forKeys: keys), values.isRegularFile == true else { continue }
+            total += Int64(values.fileSize ?? 0)
+        }
+        return total
     }
 
     /// Removes media files that nothing in the project uses any more. Call it when the editor closes

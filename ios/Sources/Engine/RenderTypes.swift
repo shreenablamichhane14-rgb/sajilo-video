@@ -7,11 +7,15 @@ struct RenderOptions {
     /// Pixels of the picture's shorter side.
     var shortSide: CGFloat
     var fps: Int32
+    /// true: a clip whose file is gone or cannot be read stops the build with `EngineError.missingMedia`.
+    /// false: its time stays in the video as plain background. The preview is forgiving, saving is not,
+    /// so a video with a hole is never saved without a word.
+    var failOnMissing: Bool = false
 
     static let preview = RenderOptions(shortSide: 540, fps: 30)
 
     static func export(_ quality: ExportQuality) -> RenderOptions {
-        return RenderOptions(shortSide: quality.shortSide, fps: 30)
+        return RenderOptions(shortSide: quality.shortSide, fps: 30, failOnMissing: true)
     }
 }
 

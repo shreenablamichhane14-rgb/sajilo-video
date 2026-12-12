@@ -20,6 +20,8 @@ struct AddMediaSheet: View {
     @State private var noticeDetail: String?
     /// Clips that came in while others could not: they go to the editor when she presses OK.
     @State private var pendingClips: [Clip]?
+    /// The running import of picked items, so that the Stop button can end it.
+    @State private var importTask: Task<Void, Never>?
 
     init(projectID: UUID, onDone: @escaping ([Clip]) -> Void) {
         self.projectID = projectID
@@ -53,7 +55,7 @@ struct AddMediaSheet: View {
                     .accessibilityIdentifier("add.record")
 
                     PhotosPicker(selection: $pickedItems,
-                                 maxSelectionCount: 30,
+                                 maxSelectionCount: 60,
                                  selectionBehavior: .ordered,
                                  matching: .any(of: [.videos, .images]),
                                  preferredItemEncoding: .current) {
@@ -94,7 +96,7 @@ struct AddMediaSheet: View {
 
     @ViewBuilder private var overlays: some View {
         if isBusy {
-            LoadingOverlay(importer.progressText)
+            LoadingOverlay(importer.progressText, onStop: stopAction)
         } else if showCameraBlocked {
             HomeMessageCard(
                 text: T("The camera is switched off for this app.", "यो एपको लागि क्यामेरा बन्द छ।"),
@@ -164,7 +166,7 @@ struct AddMediaSheet: View {
         guard !isBusy, !hasReported else { return }
         isBusy = true
         // Fetching and copying can take minutes: the phone must not dim and lock in the middle.
-        UIApplication.shared.isIdleTimerDisabled = true
+        StayAwake.hold()
         let started = Date()
         Task { @MainActor in
             // Like the phone's own camera: what she records is kept in her gallery too.
@@ -184,11 +186,14 @@ struct AddMediaSheet: View {
         guard !isBusy, !hasReported else { return }
         isBusy = true
         // Fetching and copying can take minutes: the phone must not dim and lock in the middle.
-        UIApplication.shared.isIdleTimerDisabled = true
+        StayAwake.hold()
         let started = Date()
         let picked = items.count
-        Task { @MainActor in
+        importTask = Task { @MainActor in
             let clips = await importer.importPicked(items, projectID: projectID)
+            // After Stop the screen was already given back by `stopImport`: nothing is left to do here.
+            guard !Task.isCancelled else { return }
+            importTask = nil
             await HomeImportPacing.settle(since: started)
             finishImport(clips, picked: picked,
                          failure: HomeImportWords.nothingOpened,
@@ -196,15 +201,38 @@ struct AddMediaSheet: View {
         }
     }
 
+    /// The Stop button of the waiting page. Only a pick from Photos can be stopped: that is the
+    /// import that may wait for iCloud for many minutes.
+    private var stopAction: (() -> Void)? {
+        guard importTask != nil else { return nil }
+        return { stopImport() }
+    }
+
+    /// Gives the screen back at once, whether or not the phone ends the download behind it.
+    /// What already came in goes to the editor; with nothing in yet the sheet stays open.
+    private func stopImport() {
+        guard let task = importTask else { return }
+        task.cancel()
+        importTask = nil
+        isBusy = false
+        StayAwake.letGo()
+        let clips = importer.arrived
+        if !clips.isEmpty {
+            report(clips)
+        }
+    }
+
     /// Hands the new clips to the editor, or says that nothing came in.
     /// When only some of the `picked` items came in, it first says how many are missing and why.
     private func finishImport(_ clips: [Clip], picked: Int, failure: String, failureDetail: String?) {
         isBusy = false
-        UIApplication.shared.isIdleTimerDisabled = false
+        StayAwake.letGo()
+        // With a phone that is almost full, that is the likely reason and not the internet or iCloud.
+        let phoneFull = HomeImportWords.phoneIsAlmostFull
         if clips.isEmpty {
             Haptics.warning()
             notice = failure
-            noticeDetail = failureDetail
+            noticeDetail = phoneFull ? HomeImportWords.phoneFullHelp : failureDetail
             return
         }
         let missing = picked - clips.count
@@ -216,6 +244,6 @@ struct AddMediaSheet: View {
         Haptics.warning()
         pendingClips = clips
         notice = HomeImportWords.leftOut(missing: missing, picked: picked)
-        noticeDetail = HomeImportWords.leftOutHelpInAdd(missing: missing)
+        noticeDetail = phoneFull ? HomeImportWords.phoneFullHelp : HomeImportWords.leftOutHelpInAdd(missing: missing)
     }
 }

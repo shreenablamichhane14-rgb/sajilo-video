@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 import Combine
 import CryptoKit
+import AVFoundation
 
 // Saving the finished video with one tap. The screen starts making the video in the best quality as
 // soon as it appears, puts it into Photos, then says where it is and offers to show it or send it.
@@ -9,6 +10,9 @@ import CryptoKit
 //
 // A video that is already in her gallery is not made or added a second time: pressing "Save video"
 // again on an unchanged video goes straight to the finished page, where Share is.
+// A finished file that Photos has not taken yet (she said no, then allowed it in Settings, and the
+// phone closed the app on the way) is not made a second time either: only Photos is asked again.
+// When the phone is locked or another app is opened in the middle, the work starts again by itself.
 
 private enum ExportStep {
     case working, done, failed
@@ -83,6 +87,15 @@ struct ExportFlowView: View {
     @State private var failDetail = ""
     /// The project as it was when the video itself was made, for remembering it once it is in Photos.
     @State private var exportedProject: Project?
+    /// The work failed while the app was away: it starts again the moment she is back.
+    @State private var retryWhenBack = false
+    /// The work that runs now was started again by itself after the app had been away.
+    @State private var startedAgain = false
+    /// The least free room seen while the video was being made, in bytes. The half-made file is
+    /// removed when the work fails, so asking afterwards would no longer show that the phone was full.
+    @State private var lowestFree: Int = Int.max
+    /// The short tune that calls her back when a real save is finished.
+    @State private var chime: AVAudioPlayer?
 
     init(vm: EditorViewModel, onClose: @escaping () -> Void, onFinished: @escaping () -> Void) {
         self.vm = vm
@@ -109,14 +122,21 @@ struct ExportFlowView: View {
             if step == .working { leftApp = true }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            // Back after the lock button or another app stopped the work: it simply runs again.
+            if retryWhenBack {
+                retryWhenBack = false
+                if step == .failed && exportTask == nil {
+                    startExport(quality, again: true)
+                }
+            }
             // Back from the Settings app: when adding to Photos is allowed now, do it without another press.
             if step == .done && photos == .refused && !PhotoSaver.isRefused() {
                 saveAgain()
             }
         }
         .onDisappear {
+            // The task still runs to its end after this and lets the screen sleep again there.
             exportTask?.cancel()
-            UIApplication.shared.isIdleTimerDisabled = false
         }
     }
 
@@ -162,7 +182,10 @@ struct ExportFlowView: View {
                 .foregroundColor(Theme.text)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-            Text(T("This can take a few minutes.", "केही मिनेट लाग्न सक्छ।"))
+            Text(startedAgain
+                 ? T("The app was closed for a moment, so I am starting again.",
+                     "एप एकछिन बन्द भएकोले फेरि सुरुबाट गर्दैछु।")
+                 : T("This can take a few minutes.", "केही मिनेट लाग्न सक्छ।"))
                 .font(Theme.bodyFont)
                 .foregroundColor(Theme.textDim)
                 .multilineTextAlignment(.center)
@@ -232,6 +255,8 @@ struct ExportFlowView: View {
             return T("I am not allowed to put it into Photos yet.",
                      "मलाई यो भिडियो ग्यालरीमा राख्ने अनुमति अझै छैन।")
         case .failed:
+            // Photos is being asked right now: the words about a failure wait for its answer.
+            if isSavingAgain { return "" }
             if ExportFlowView.phoneIsAlmostFull() {
                 return T("The phone is almost full, so I could not put it into Photos. Delete some old photos or videos, then press Try again.",
                          "फोनमा ठाउँ कम भएकोले ग्यालरीमा राख्न सकिएन। केही पुराना फोटो वा भिडियो हटाउनुहोस्, अनि \"फेरि गर्नुहोस्\" थिच्नुहोस्।")
@@ -440,11 +465,29 @@ struct ExportFlowView: View {
     // MARK: The work
 
     /// Starts making the video itself (.high) or, when that is done, the smaller copy of it (.small).
-    private func startExport(_ wanted: ExportQuality) {
+    /// `again` is true when the work starts by itself after the app had been away.
+    private func startExport(_ wanted: ExportQuality, again: Bool = false) {
         guard exportTask == nil else { return }
         vm.pause()
         let project = vm.project
         let folder = vm.mediaFolder
+        // Room on the phone is checked before the wait, not found out after it. About 1.3 MB for
+        // each second at 1080p and 0.7 MB at 720p, plus 200 MB to spare. This comes before a new
+        // place is asked from the store, which removes the last finished file.
+        let length = project.totalDuration
+        let wholeLength: Double = length.isFinite ? min(max(length, 0), 86_400) : 0
+        let rate: Double = wanted == .high ? 1_300_000 : 700_000
+        let needed = Int64(wholeLength * rate) + 200_000_000
+        if let room = ExportFlowView.roomForNewFile(), room < needed {
+            quality = wanted
+            isStopping = false
+            isFinishing = false
+            failText = fullPhoneText
+            failDetail = ""
+            step = .failed
+            Haptics.warning()
+            return
+        }
         // The smaller copy goes beside the finished video. Asking the store for a new place would
         // remove the finished video, which Share and "Try again" may still need.
         let isCopy = wanted == .small && mainURL != nil
@@ -462,13 +505,15 @@ struct ExportFlowView: View {
         isStopping = false
         isFinishing = false
         leftApp = false
+        startedAgain = again
+        lowestFree = ExportFlowView.freeBytes() ?? Int.max
         step = .working
-        UIApplication.shared.isIdleTimerDisabled = true
+        StayAwake.hold()
         exportTask = Task { @MainActor in
             let outcome = await runExport(project: project, folder: folder, quality: wanted, url: url,
                                           alreadyInPhotos: alreadyInPhotos)
             // Every way out passes here, so the screen may always sleep again.
-            UIApplication.shared.isIdleTimerDisabled = false
+            StayAwake.letGo()
             exportTask = nil
             isStopping = false
             isFinishing = false
@@ -484,6 +529,11 @@ struct ExportFlowView: View {
                                  "तपाईंले \"रोक्नुहोस्\" थिच्नुभयो, त्यसैले भिडियो सेभ भएन।")
                     failDetail = ""
                     step = .failed
+                    // Nobody pressed Cancel (this task was not cancelled): the phone ended the work
+                    // while the app was away.
+                    if leftApp && !Task.isCancelled {
+                        startAgainAfterAbsence(wanted)
+                    }
                 }
             case .finished(let fileURL, let result, let seconds):
                 if isCopy {
@@ -494,18 +544,46 @@ struct ExportFlowView: View {
                     photos = result
                     finishedSeconds = seconds
                     exportedProject = project
-                    if result == .saved {
-                        ExportFlowView.remember(project, url: fileURL, seconds: seconds)
+                    // A file that Photos did not take is remembered too, as "not in Photos yet":
+                    // the next "Save video" on the unchanged video then only asks Photos again.
+                    if result != .appOnly {
+                        ExportFlowView.remember(project, url: fileURL, seconds: seconds,
+                                                inPhotos: result == .saved)
                     }
                 }
                 step = .done
                 Haptics.success()
+                // A short happy tune calls her back to the phone. Only for the video itself.
+                if !isCopy, let tune = BuiltInSounds.url(forID: "tada"),
+                   let ring = try? AVAudioPlayer(contentsOf: tune) {
+                    ring.volume = 0.8
+                    ring.play()
+                    chime = ring
+                }
             case .failed(let message, let detail):
                 failText = message
                 failDetail = detail
                 step = .failed
-                Haptics.warning()
+                if leftApp && !Task.isCancelled {
+                    // The lock button, a call or another app: nothing was her fault. The failure
+                    // page stays for real faults and for Cancel. (A cancelled task means this
+                    // screen is gone: nothing is started for nobody.)
+                    startAgainAfterAbsence(wanted)
+                } else {
+                    Haptics.warning()
+                }
             }
+        }
+    }
+
+    /// The work ended because the app was away. It starts again at once when she is already back,
+    /// otherwise the moment she comes back. Each restart clears `leftApp`, so one absence gives one
+    /// restart and a fault that has another cause still reaches the failure page.
+    private func startAgainAfterAbsence(_ wanted: ExportQuality) {
+        if UIApplication.shared.applicationState == .active {
+            startExport(wanted, again: true)
+        } else {
+            retryWhenBack = true
         }
     }
 
@@ -526,6 +604,9 @@ struct ExportFlowView: View {
             try await VideoExporter.export(project: project, mediaFolder: folder, quality: quality, to: url,
                                            progress: { value in
                 progress = value
+                if let free = ExportFlowView.freeBytes() {
+                    lowestFree = min(lowestFree, free)
+                }
             })
         } catch is CancellationError {
             return .stopped
@@ -538,8 +619,8 @@ struct ExportFlowView: View {
                                           "यो भिडियोमा अहिले केही छैन। \"फर्कनुहोस्\" थिचेर भिडियो वा फोटो थप्नुहोस्।"),
                                detail: "")
             case .missingMedia:
-                return .failed(message: T("One of the videos or photos in this video could not be found. Press Back, take it out, then save again.",
-                                          "यो भिडियोभित्रको एउटा भिडियो वा फोटो भेटिएन। \"फर्कनुहोस्\" थिचेर त्यसलाई हटाउनुहोस्, अनि फेरि सेभ गर्नुहोस्।"),
+                return .failed(message: T("One of the videos or photos in this video could not be found. It shows as an empty grey box in the row of pictures. Press Back, tap that box, press Delete, then save again.",
+                                          "यो भिडियोभित्रको एउटा भिडियो वा फोटो भेटिएन। तस्बिरहरूको लहरमा त्यो खाली खैरो बाकसजस्तो देखिन्छ। \"फर्कनुहोस्\" थिचेर त्यो बाकस छान्नुहोस्, \"मेट्नुहोस्\" थिच्नुहोस्, अनि फेरि सेभ गर्नुहोस्।"),
                                detail: "")
             case .exportFailed(let reason):
                 if Task.isCancelled { return .stopped }
@@ -570,10 +651,14 @@ struct ExportFlowView: View {
     // MARK: A video that is in Photos already
 
     /// The finished page at once, with no wait and no second copy in her gallery, when this very
-    /// video was saved before and its file is still on the phone. False when it has to be made.
+    /// video was made before and its file is still on the phone. False when it has to be made.
+    /// A file that Photos has not taken yet (she allowed it in Settings since, or Photos failed) is
+    /// shown the same way and Photos is asked again by itself: nothing is made a second time.
     private func showAlreadySaved() -> Bool {
         let project = vm.project
         var found: (url: URL, seconds: Double)?
+        // The file is made, but it is not in Photos yet.
+        var waiting = false
         if let kept = ExportFlowView.savedThisSitting[project.id],
            ExportFlowView.sameVideo(kept.project, project) {
             found = (url: kept.url, seconds: kept.seconds)
@@ -581,15 +666,24 @@ struct ExportFlowView: View {
                   let mark = ExportFlowView.fingerprint(of: project), earlier.mark == mark {
             let file = ExportFlowView.finishedFolder.appendingPathComponent(earlier.file)
             found = (url: file, seconds: earlier.seconds)
+            waiting = !earlier.inPhotos
         }
         guard let hit = found, FileManager.default.fileExists(atPath: hit.url.path) else { return false }
         vm.pause()
         quality = .high
         mainURL = hit.url
         finishedSeconds = hit.seconds > 0.05 ? hit.seconds : project.totalDuration
-        photos = .saved
+        let refused = PhotoSaver.isRefused()
+        if waiting {
+            photos = refused ? .refused : .failed
+        } else {
+            photos = .saved
+        }
         exportedProject = project
         step = .done
+        if waiting && !refused {
+            saveAgain()
+        }
         return true
     }
 
@@ -598,7 +692,7 @@ struct ExportFlowView: View {
         if let kept = savedThisSitting[project.id], sameVideo(kept.project, project) { return true }
         if let earlier = ExportFlowView.record(for: project.id),
            let mark = ExportFlowView.fingerprint(of: project) {
-            return earlier.mark == mark
+            return earlier.mark == mark && earlier.inPhotos
         }
         return false
     }
@@ -626,24 +720,32 @@ struct ExportFlowView: View {
             .appendingPathComponent("Finished", isDirectory: true)
     }
 
-    private static func record(for id: UUID) -> (mark: String, file: String, seconds: Double)? {
+    /// What is written down about the last finished file of a video. `inPhotos` is false while the
+    /// file is made but Photos has not taken it. Entries written before version 1.3 have no such
+    /// field: they were only written once the video was in Photos, so they count as saved.
+    private static func record(for id: UUID) -> (mark: String, file: String, seconds: Double, inPhotos: Bool)? {
         guard let all = UserDefaults.standard.dictionary(forKey: recordKey),
               let entry = all[id.uuidString] as? [String: Any],
               let mark = entry["mark"] as? String,
               let file = entry["file"] as? String else { return nil }
         let seconds = (entry["seconds"] as? Double) ?? 0
-        return (mark: mark, file: file, seconds: seconds)
+        let inPhotos = (entry["inPhotos"] as? Bool) ?? true
+        return (mark: mark, file: file, seconds: seconds, inPhotos: inPhotos)
     }
 
-    /// Call when the video itself is in Photos.
-    private static func remember(_ project: Project, url: URL, seconds: Double) {
-        savedThisSitting[project.id] = ExportMemory(project: project, url: url, seconds: seconds)
+    /// Call when the video itself is in Photos, or with `inPhotos: false` when its file is made but
+    /// Photos has not taken it yet.
+    private static func remember(_ project: Project, url: URL, seconds: Double, inPhotos: Bool = true) {
+        if inPhotos {
+            savedThisSitting[project.id] = ExportMemory(project: project, url: url, seconds: seconds)
+        }
         guard let mark = fingerprint(of: project) else { return }
         // Videos she deleted since are dropped, so the list stays as short as "My videos".
         let live = Set(ProjectStore.shared.projects.map { $0.id.uuidString })
         var all: [String: Any] = (UserDefaults.standard.dictionary(forKey: recordKey) ?? [:])
             .filter { live.contains($0.key) }
-        let entry: [String: Any] = ["mark": mark, "file": url.lastPathComponent, "seconds": seconds]
+        let entry: [String: Any] = ["mark": mark, "file": url.lastPathComponent, "seconds": seconds,
+                                    "inPhotos": inPhotos]
         all[project.id.uuidString] = entry
         UserDefaults.standard.set(all, forKey: recordKey)
     }
@@ -699,18 +801,43 @@ struct ExportFlowView: View {
             return T("Saving stopped because the app was closed. Keep the app open and press Try again.",
                      "एप बन्द भएकोले सेभ रोकियो। एप खुलै राखेर \"फेरि गर्नुहोस्\" थिच्नुहोस्।")
         }
-        if ExportFlowView.phoneIsAlmostFull() {
-            return T("The phone is almost full. Delete some old photos or videos, then press Try again.",
-                     "फोनमा ठाउँ कम छ। केही पुराना फोटो वा भिडियो हटाउनुहोस्, अनि \"फेरि गर्नुहोस्\" थिच्नुहोस्।")
+        // The room ran out during the work. The half-made file is gone by now, so the phone alone
+        // would no longer say so: the lowest value seen on the way is asked as well.
+        if lowestFree < 300_000_000 || ExportFlowView.phoneIsAlmostFull() {
+            return fullPhoneText
         }
         return T("Something went wrong while saving. Press Try again.",
                  "सेभ गर्दा केही गडबड भयो। \"फेरि गर्नुहोस्\" थिच्नुहोस्।")
     }
 
-    private static func phoneIsAlmostFull() -> Bool {
+    /// The sentence for a phone with too little room, before the wait and after a failure.
+    private var fullPhoneText: String {
+        T("The phone is almost full. Delete some old photos or videos, then press Try again.",
+          "फोनमा ठाउँ कम छ। केही पुराना फोटो वा भिडियो हटाउनुहोस्, अनि \"फेरि गर्नुहोस्\" थिच्नुहोस्।")
+    }
+
+    /// Free room on the phone right now, in bytes. Nil when the phone does not say.
+    private static func freeBytes() -> Int? {
         let home = URL(fileURLWithPath: NSHomeDirectory())
-        guard let values = try? home.resourceValues(forKeys: [.volumeAvailableCapacityKey]),
-              let free = values.volumeAvailableCapacity else { return false }
+        let values = try? home.resourceValues(forKeys: [.volumeAvailableCapacityKey])
+        return values?.volumeAvailableCapacity
+    }
+
+    /// Room the phone can give to a new file, in bytes: this counts what the phone can clear by
+    /// itself. Nil when the phone does not say, and then nothing is refused before the work.
+    private static func roomForNewFile() -> Int64? {
+        let home = URL(fileURLWithPath: NSHomeDirectory())
+        let values = try? home.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey,
+                                                         .volumeAvailableCapacityKey])
+        let generous: Int64 = values?.volumeAvailableCapacityForImportantUsage ?? 0
+        let plain = Int64(values?.volumeAvailableCapacity ?? 0)
+        // The first value is 0 on some systems although there is room: the larger of the two counts.
+        let room = max(generous, plain)
+        return room > 0 ? room : nil
+    }
+
+    private static func phoneIsAlmostFull() -> Bool {
+        guard let free = freeBytes() else { return false }
         return free < 300_000_000
     }
 }

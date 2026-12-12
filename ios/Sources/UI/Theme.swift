@@ -33,9 +33,45 @@ enum Theme {
 }
 
 enum Haptics {
-    static func tap() { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+    /// The tick of every button. Medium strength, so less sensitive fingers feel it too.
+    /// Every press also keeps the screen lit for five more minutes.
+    static func tap() {
+        StayAwake.touch()
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+    }
     static func success() { UINotificationFeedbackGenerator().notificationOccurred(.success) }
     static func warning() { UINotificationFeedbackGenerator().notificationOccurred(.warning) }
+}
+
+/// Keeps the screen from dimming and locking while she reads slowly or while slow work runs.
+/// Call it from the main thread only (buttons and the screens' own main-actor code do).
+enum StayAwake {
+    private static var stamp = 0
+    private static var holds = 0
+
+    /// A button was pressed: the screen stays on for five more minutes.
+    static func touch() {
+        UIApplication.shared.isIdleTimerDisabled = true
+        stamp += 1
+        let mine = stamp
+        DispatchQueue.main.asyncAfter(deadline: .now() + 300) {
+            if mine == StayAwake.stamp && StayAwake.holds == 0 {
+                UIApplication.shared.isIdleTimerDisabled = false
+            }
+        }
+    }
+
+    /// Slow work begins: the screen stays on until `letGo()`.
+    static func hold() {
+        holds += 1
+        UIApplication.shared.isIdleTimerDisabled = true
+    }
+
+    /// Slow work is over: five more minutes, then the phone may sleep again.
+    static func letGo() {
+        holds = max(holds - 1, 0)
+        touch()
+    }
 }
 
 enum TimeText {
@@ -395,13 +431,19 @@ struct PanelScaffold<Content: View>: View {
 }
 
 /// Covers the screen while something slow happens. With `progress` it shows a bar and a percentage.
+/// With `onStop` a Stop button and a line about iCloud appear after 20 seconds of waiting, never
+/// earlier, so a stray touch during a normal import cannot hit it.
 struct LoadingOverlay: View {
     let text: String
     let progress: Double?
+    let onStop: (() -> Void)?
 
-    init(_ text: String, progress: Double? = nil) {
+    @State private var waitedLong: Bool = false
+
+    init(_ text: String, progress: Double? = nil, onStop: (() -> Void)? = nil) {
         self.text = text
         self.progress = progress
+        self.onStop = onStop
     }
 
     var body: some View {
@@ -429,11 +471,25 @@ struct LoadingOverlay: View {
                     .font(Theme.headFont)
                     .foregroundColor(Theme.text)
                     .multilineTextAlignment(.center)
+                if let onStop, waitedLong {
+                    Text(T("If this takes very long, it may be coming from iCloud. Check that the internet is on.",
+                           "धेरै बेर लाग्यो भने यो iCloud बाट आउँदै हुन सक्छ। इन्टरनेट खुलेको छ कि छैन हेर्नुहोस्।"))
+                        .font(Theme.smallFont)
+                        .foregroundColor(Theme.textDim)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                    BigButton(T("Stop", "रोक्नुहोस्"), icon: "xmark", kind: .secondary, id: "loading.stop",
+                              action: onStop)
+                }
             }
             .padding(28)
             .background(Theme.card)
             .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
             .padding(24)
+        }
+        .task {
+            try? await Task.sleep(nanoseconds: 20_000_000_000)
+            if !Task.isCancelled { waitedLong = true }
         }
     }
 }

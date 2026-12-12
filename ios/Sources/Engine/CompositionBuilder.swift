@@ -302,6 +302,19 @@ fileprivate final class RenderBuildSession {
         }
     }
 
+    /// True when the file of a clip that could not be placed is gone or cannot be read at all. False when
+    /// the file is fine and only this piece of it has nothing to show (a trim at the very end of the
+    /// file, a track that took no insert): that never was a reason to refuse a save.
+    func cannotOpen(_ clip: Clip) -> Bool {
+        switch clip.kind {
+        case .video:
+            return clip.fileName.isEmpty || unreadableFiles.contains(clip.fileName)
+        case .photo:
+            // `placePhoto` gives nil only for a photo that is not there or cannot be read.
+            return true
+        }
+    }
+
     private func videoSource(fileName: String) async -> RenderVideoSource? {
         if fileName.isEmpty { return nil }
         if let known = videoSources[fileName] { return known }
@@ -839,6 +852,8 @@ enum CompositionBuilder {
         // 1. Clips, in timeline order, exactly where the layout says.
         var placed: [RenderPlacedClip] = []
         var firstMissing: String?
+        /// The first clip whose file is gone or unreadable. Saving refuses it (RenderOptions.failOnMissing).
+        var firstLost: String?
         var usableClips = 0
 
         for (index, clip) in project.clips.enumerated() {
@@ -870,6 +885,9 @@ enum CompositionBuilder {
                 if layer == nil && firstMissing == nil {
                     firstMissing = clip.fileName
                 }
+                if layer == nil && firstLost == nil && session.cannotOpen(clip) {
+                    firstLost = clip.fileName
+                }
             }
             if var usable = layer {
                 usableClips += 1
@@ -889,6 +907,11 @@ enum CompositionBuilder {
             let volume = Float(RenderMath.clamp(clip.volume, 0, 2, fallback: 1))
             placed.append(RenderPlacedClip(startTicks: startTicks, endTicks: endTicks, layer: layer,
                                            audioKey: soundKey, volume: volume))
+        }
+
+        // Saving: a clip whose file is lost stops the work here, before the long wait. The preview goes on.
+        if options.failOnMissing, let name = firstLost {
+            throw EngineError.missingMedia(name)
         }
 
         guard usableClips > 0 else {

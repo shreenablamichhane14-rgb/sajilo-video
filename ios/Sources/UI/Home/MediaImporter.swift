@@ -110,6 +110,8 @@ final class MediaImporter: ObservableObject {
     @Published private(set) var done: Int = 0
     /// Items in the running import.
     @Published private(set) var total: Int = 0
+    /// What the running `importPicked` has brought in so far. When she presses Stop, the screens keep these.
+    private(set) var arrived: [Clip] = []
 
     private var running = 0
 
@@ -117,12 +119,33 @@ final class MediaImporter: ObservableObject {
 
     /// Copies picked videos and photos into the project's media folder (ProjectStore.newMediaFile) and
     /// describes them with MediaProbe. Keeps the picked order. Items that fail are skipped.
-    func importPicked(_ items: [PhotosPickerItem], projectID: UUID) async -> [Clip] {
+    /// `onEach` is called with every clip the moment it is in. When the calling task is cancelled
+    /// (the Stop button) it ends early: what came in before is in `arrived`, a file that comes in
+    /// after the cancel is thrown away.
+    func importPicked(_ items: [PhotosPickerItem], projectID: UUID,
+                      onEach: ((Clip) -> Void)? = nil) async -> [Clip] {
         begin(count: items.count)
+        arrived = []
         var clips: [Clip] = []
         for item in items {
-            if let clip = await importOne(item, projectID: projectID) {
+            if Task.isCancelled { break }
+            let clip = await importOne(item, projectID: projectID)
+            if Task.isCancelled {
+                // Stop was pressed while this one was on its way: nobody waits for it any more.
+                // (The path is built by hand: `mediaFolder(for:)` would create the folder of a project
+                // that may have been deleted in the meantime.)
+                if let clip {
+                    let late = ProjectStore.shared.folder(for: projectID)
+                        .appendingPathComponent("media", isDirectory: true)
+                        .appendingPathComponent(clip.fileName)
+                    try? FileManager.default.removeItem(at: late)
+                }
+                break
+            }
+            if let clip {
                 clips.append(clip)
+                arrived.append(clip)
+                onEach?(clip)
             }
             done += 1
         }
@@ -186,7 +209,7 @@ final class MediaImporter: ObservableObject {
             if let clip = await importVideo(item, projectID: projectID) {
                 return clip
             }
-            if !looksLikePhoto {
+            if !looksLikePhoto || Task.isCancelled {
                 return nil
             }
         }
@@ -194,7 +217,12 @@ final class MediaImporter: ObservableObject {
     }
 
     private func importVideo(_ item: PhotosPickerItem, projectID: UUID) async -> Clip? {
+        // This is the long wait when the video still lives in iCloud: the phone downloads it first.
         guard let picked = try? await item.loadTransferable(type: SajiloPickedMovie.self) else {
+            return nil
+        }
+        if Task.isCancelled {
+            try? FileManager.default.removeItem(at: picked.url)
             return nil
         }
         return await importMovieFile(at: picked.url, projectID: projectID)
@@ -223,6 +251,9 @@ final class MediaImporter: ObservableObject {
         guard let data = try? await item.loadTransferable(type: Data.self), !data.isEmpty else {
             return nil
         }
+        if Task.isCancelled {
+            return nil
+        }
         let store = ProjectStore.shared
         let folder = store.mediaFolder(for: projectID)
         let types = item.supportedContentTypes
@@ -238,7 +269,7 @@ final class MediaImporter: ObservableObject {
         }
 
         // Second try: let UIKit read it and keep it as a JPEG.
-        guard let jpeg = await sajiloJPEGData(from: data) else {
+        guard let jpeg = await sajiloJPEGData(from: data), !Task.isCancelled else {
             return nil
         }
         let second = store.newMediaFile(for: projectID, ext: "jpg")
@@ -351,6 +382,22 @@ enum HomeImportWords {
     static var nothingOpenedHelp: String {
         T("Check that the internet is on. Then press \"Choose from Photos\" and try again.",
           "इन्टरनेट खुलेको छ कि छैन हेर्नुहोस्। अनि फेरि \"ग्यालरीबाट छान्नुहोस्\" थिच्नुहोस्।")
+    }
+
+    /// True when the phone has so little room left that a copy of a photo or video can fail for that reason.
+    static var phoneIsAlmostFull: Bool {
+        let home = URL(fileURLWithPath: NSHomeDirectory())
+        guard let free = (try? home.resourceValues(forKeys: [.volumeAvailableCapacityKey]))?.volumeAvailableCapacity else {
+            return false
+        }
+        return free < 500_000_000
+    }
+
+    /// The second line when something did not come in and the phone is almost full: then the
+    /// internet and iCloud are not the reason, and saying so would send her the wrong way.
+    static var phoneFullHelp: String {
+        T("The phone is almost full. Delete some old photos or videos, then try again.",
+          "फोनमा ठाउँ कम छ। केही पुराना फोटो वा भिडियो हटाउनुहोस्, अनि फेरि गर्नुहोस्।")
     }
 }
 

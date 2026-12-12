@@ -88,6 +88,9 @@ private final class VoiceRecorderBox: ObservableObject {
             phase = .idle
             return false
         }
+        // Without this the phone silences every tick in the hand while the microphone records, so the
+        // Stop button would feel dead.
+        try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
         guard session.isInputAvailable else {
             phase = .idle
             return false
@@ -114,18 +117,21 @@ private final class VoiceRecorderBox: ObservableObject {
         return true
     }
 
-    /// Shows 3, 2, 1, about 0.8 s each. True when it ran to the end, false when it was stopped on the way.
+    /// Shows 3, 2, 1, one second each, with a tick in the hand for each number (felt before the
+    /// microphone records, so nothing lands in the take). True when it ran to the end, false when it
+    /// was stopped on the way.
     func runCountdown() async -> Bool {
         countdownRun += 1
         let run = countdownRun
         var left = 3
         countdown = left
         phase = .counting
+        Haptics.tap()
         while left > 0 {
-            try? await Task.sleep(nanoseconds: 800_000_000)
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
             guard phase == .counting, run == countdownRun else { return false }
             left -= 1
-            if left > 0 { countdown = left }
+            if left > 0 { countdown = left; Haptics.tap() }
         }
         return true
     }

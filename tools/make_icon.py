@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import math
+import sys
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter
@@ -155,7 +156,52 @@ def main() -> None:
         },
     )
     print("wrote", icon_dir / "icon-1024.png")
+    launch_assets()
+
+
+def launch_assets() -> None:
+    """The launch screen: the app's own dark colour with its sign in the middle, so the app does not open on
+    a bare black screen. Made from the finished icon file, so the two always match. The same picture is the
+    small sign beside the title on the home page."""
+    info = {"author": "xcode", "version": 1}
+    write_json(
+        ASSETS / "LaunchBackground.colorset" / "Contents.json",
+        {
+            "colors": [
+                {
+                    "color": {
+                        "color-space": "srgb",
+                        # Theme.bg, so the first frame of the app has the same colour as the launch screen
+                        "components": {"alpha": "1.000", "red": "0.070", "green": "0.075", "blue": "0.090"},
+                    },
+                    "idiom": "universal",
+                }
+            ],
+            "info": info,
+        },
+    )
+    logo_dir = ASSETS / "LaunchLogo.imageset"
+    logo_dir.mkdir(parents=True, exist_ok=True)
+    icon = Image.open(ASSETS / "AppIcon.appiconset" / "icon-1024.png").convert("RGBA")
+    images = []
+    for scale in (1, 2, 3):
+        side = 120 * scale
+        # round the corners at 4x and bring the mask down, so the edge is smooth
+        big = side * 4
+        mask = Image.new("L", (big, big), 0)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, big - 1, big - 1), radius=int(big * 0.225), fill=255)
+        mask = mask.resize((side, side), Image.LANCZOS)
+        picture = icon.resize((side, side), Image.LANCZOS)
+        picture.putalpha(mask)
+        name = "launch-logo.png" if scale == 1 else f"launch-logo@{scale}x.png"
+        picture.save(logo_dir / name, optimize=True)
+        images.append({"filename": name, "idiom": "universal", "scale": f"{scale}x"})
+    write_json(logo_dir / "Contents.json", {"images": images, "info": info})
+    print("wrote", logo_dir)
 
 
 if __name__ == "__main__":
-    main()
+    if "--launch-only" in sys.argv:
+        launch_assets()
+    else:
+        main()

@@ -12,9 +12,22 @@ struct EditorScreen: View {
     @State private var askDelete: Bool = false
     /// "Finished" was pressed on the saved page: when that page is gone, go to Home.
     @State private var goHomeAfterExport: Bool = false
+    /// True for a moment after a panel opened or closed: the second touch of a shaky finger
+    /// must not press whatever has just appeared under it.
+    @State private var settling: Bool = false
 
     init(project: Project) {
         _vm = StateObject(wrappedValue: EditorViewModel(project: project))
+    }
+
+    /// The editor ignores touches for 0.4 s. Not in the UI test, which taps on purpose.
+    private func settle() {
+        guard !SampleSeeder.isUITest else { return }
+        settling = true
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            settling = false
+        }
     }
 
     // Heights of the fixed rows, used to work out how tall a panel may be.
@@ -36,6 +49,7 @@ struct EditorScreen: View {
             GeometryReader { geo in
                 screen(size: geo.size)
             }
+            .allowsHitTesting(!settling)
             if askDelete {
                 deleteQuestion
             }
@@ -51,6 +65,8 @@ struct EditorScreen: View {
         .sheet(isPresented: $showAdd) {
             AddMediaSheet(projectID: vm.project.id, onDone: { clips in
                 showAdd = false
+                // The camera can leave the sound set up for recording: the preview would play quietly.
+                vm.configureAudioSession()
                 vm.appendClips(clips)
             })
         }
@@ -86,6 +102,12 @@ struct EditorScreen: View {
                 askDelete = false
                 vm.closeTool()
             }
+        }
+        .onChange(of: vm.activeTool) { _ in
+            settle()
+        }
+        .onChange(of: vm.project.startOfferDone) { done in
+            if done { settle() }
         }
     }
 

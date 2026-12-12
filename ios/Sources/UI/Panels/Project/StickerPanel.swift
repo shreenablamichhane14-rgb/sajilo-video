@@ -172,6 +172,12 @@ struct StickerPanel: View {
     // The part with size, when and Delete shows only after she taps one of them or adds a new one.
 
     private func addSticker(_ emoji: String) {
+        // A second touch of the same finger: the same sticker, still untouched in the middle, is not
+        // added twice.
+        if let current = selected, current.text == emoji,
+           abs(current.x - 0.5) < 0.001, abs(current.y - 0.5) < 0.001, abs(current.size - 0.2) < 0.001 {
+            return
+        }
         let overlay = TextOverlay(kind: .sticker, text: emoji, style: .plain,
                                   size: 0.2, x: 0.5, y: 0.5, start: 0, duration: nil)
         vm.addOverlay(overlay)

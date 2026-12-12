@@ -2,8 +2,9 @@ import Foundation
 import Combine
 
 // The "More music" library: songs that are not inside the app. The list ships with the app
-// (music_library.json). A song is fetched once from its author's own site and then stays on the phone
-// in Documents/Music, where every video can use it.
+// (music_library.json). A song is fetched once from its author's own site and is then kept on the phone
+// in Caches/Music, where every video can use it. A video that uses a song has its own copy, so the phone
+// may clear this folder when it runs short of room: the song can be fetched again.
 // Only music whose author allows this is listed: Kevin MacLeod (incompetech.com), Creative Commons
 // Attribution 4.0. The credit must be shown wherever the songs are offered (see CREDITS.md).
 
@@ -56,12 +57,24 @@ final class MusicLibrary: ObservableObject {
     private(set) var author: String = "Kevin MacLeod (incompetech.com)"
     private(set) var licence: String = "Creative Commons Attribution 4.0"
 
-    /// Documents/Music.
+    /// Caches/Music.
     private let folder: URL
 
     private init() {
-        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        folder = documents.appendingPathComponent("Music", isDirectory: true)
+        let manager = FileManager.default
+        let caches = manager.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        let home = caches.appendingPathComponent("Music", isDirectory: true)
+        folder = home
+        // Before version 1.3 the songs were kept in Documents/Music, for good and in sight of the Files
+        // app. That folder goes away once: its songs move over when the new place is still empty.
+        let documents = manager.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let old = documents.appendingPathComponent("Music", isDirectory: true)
+        if manager.fileExists(atPath: old.path) {
+            if !manager.fileExists(atPath: home.path) {
+                try? manager.moveItem(at: old, to: home)
+            }
+            try? manager.removeItem(at: old)
+        }
         if let catalogue = MusicLibraryCatalogue.bundled() {
             tracks = catalogue.tracks
             if !catalogue.author.isEmpty { author = catalogue.author }
@@ -89,7 +102,7 @@ final class MusicLibrary: ObservableObject {
         return states[track.id] ?? .notDownloaded
     }
 
-    /// The song's file on this phone (Documents/Music/<id>.mp3). nil when it is not there.
+    /// The song's file on this phone (Caches/Music/<id>.mp3). nil when it is not there.
     func localURL(for track: LibraryTrack) -> URL? {
         let url = fileURL(for: track)
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
@@ -231,8 +244,8 @@ final class MusicLibrary: ObservableObject {
         }
     }
 
-    /// Makes Documents/Music when it is missing. The songs can be fetched again, so the folder stays out
-    /// of the phone's backup.
+    /// Makes Caches/Music when it is missing (the phone may have cleared it). The songs can be fetched
+    /// again, so the folder stays out of the phone's backup.
     private func prepareFolder() {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var values = URLResourceValues()

@@ -20,6 +20,10 @@ struct HomeView: View {
     /// A new video that waits behind a message: it opens when she presses OK.
     @State private var pendingOpen: UUID?
     @State private var deleteTarget: Project?
+    /// The running import of picked items, so that the Stop button can end it.
+    @State private var importTask: Task<Void, Never>?
+    /// The new video that the running import is filling.
+    @State private var importingProject: Project?
 
     var body: some View {
         ZStack {
@@ -96,7 +100,7 @@ struct HomeView: View {
             .accessibilityIdentifier("home.record")
 
             PhotosPicker(selection: $pickedItems,
-                         maxSelectionCount: 30,
+                         maxSelectionCount: 60,
                          selectionBehavior: .ordered,
                          matching: .any(of: [.videos, .images]),
                          preferredItemEncoding: .current) {
@@ -138,12 +142,12 @@ struct HomeView: View {
 
     @ViewBuilder private var overlays: some View {
         if isBusy {
-            LoadingOverlay(importer.progressText)
+            LoadingOverlay(importer.progressText, onStop: stopAction)
         } else if let target = deleteTarget {
             HomeMessageCard(
                 text: T("Delete \"\(target.name)\" for good?", "\"\(target.name)\" सधैँको लागि मेट्ने हो?"),
-                detail: T("It cannot be brought back. Videos you already saved to Photos stay there.",
-                          "मेटेपछि फिर्ता आउँदैन। ग्यालरीमा सेभ भइसकेका भिडियो भने त्यहीँ रहन्छन्।"),
+                detail: T("It cannot be brought back. Deleting it frees room on the phone. Videos you already saved to Photos stay there.",
+                          "मेटेपछि फिर्ता आउँदैन। मेटेपछि फोनमा ठाउँ खाली हुन्छ। ग्यालरीमा सेभ भइसकेका भिडियो भने त्यहीँ रहन्छन्।"),
                 primaryTitle: T("No, keep it", "होइन, राख्नुहोस्"),
                 primaryIcon: "arrow.left",
                 primaryKind: .secondary,
@@ -219,7 +223,7 @@ struct HomeView: View {
         guard !isBusy else { return }
         isBusy = true
         // Fetching and copying can take minutes: the phone must not dim and lock in the middle.
-        UIApplication.shared.isIdleTimerDisabled = true
+        StayAwake.hold()
         let started = Date()
         Task { @MainActor in
             // Like the phone's own camera: what she records is kept in her gallery too.
@@ -227,6 +231,7 @@ struct HomeView: View {
                 _ = await PhotoSaver.save(videoAt: url)
             }
             let project = store.createProject()
+            store.markImporting(project.id)
             let clips = await importer.importRecording(at: url, projectID: project.id)
             await HomeImportPacing.settle(since: started)
             finishNewProject(project, clips: clips, picked: 1,
@@ -240,12 +245,29 @@ struct HomeView: View {
         guard !isBusy else { return }
         isBusy = true
         // Fetching and copying can take minutes: the phone must not dim and lock in the middle.
-        UIApplication.shared.isIdleTimerDisabled = true
+        StayAwake.hold()
         let started = Date()
         let picked = items.count
-        Task { @MainActor in
+        importTask = Task { @MainActor in
             let project = store.createProject()
-            let clips = await importer.importPicked(items, projectID: project.id)
+            store.markImporting(project.id)
+            importingProject = project
+            // What has come in is stored on the way: if the phone closes the app in the middle of a
+            // long import, the video opens next time with what had arrived. At most once in 3 seconds,
+            // because every save makes the card behind the waiting page draw its picture again.
+            var partial = project
+            var storedAt = started
+            let clips = await importer.importPicked(items, projectID: project.id, onEach: { clip in
+                partial.clips.append(clip)
+                if Date().timeIntervalSince(storedAt) >= 3 {
+                    storedAt = Date()
+                    store.save(partial)
+                }
+            })
+            // After Stop the screen was already given back by `stopImport`: nothing is left to do here.
+            guard !Task.isCancelled else { return }
+            importTask = nil
+            importingProject = nil
             await HomeImportPacing.settle(since: started)
             finishNewProject(project, clips: clips, picked: picked,
                              failure: HomeImportWords.nothingOpened,
@@ -253,17 +275,45 @@ struct HomeView: View {
         }
     }
 
+    /// The Stop button of the waiting page. Only a pick from Photos can be stopped: that is the
+    /// import that may wait for iCloud for many minutes.
+    private var stopAction: (() -> Void)? {
+        guard importTask != nil else { return nil }
+        return { stopImport() }
+    }
+
+    /// Gives the screen back at once, whether or not the phone ends the download behind it.
+    /// What already came in is kept and opens; with nothing in it the new video is removed again.
+    private func stopImport() {
+        guard let task = importTask, let project = importingProject else { return }
+        task.cancel()
+        importTask = nil
+        importingProject = nil
+        let clips = importer.arrived
+        if clips.isEmpty {
+            isBusy = false
+            StayAwake.letGo()
+            store.markImporting(nil)
+            store.delete(project.id)
+        } else {
+            finishNewProject(project, clips: clips, picked: clips.count, failure: "", failureDetail: nil)
+        }
+    }
+
     /// Fills the new project and opens it, or removes it again when nothing came in.
     /// When only some of the `picked` items came in, it first says how many are missing and why.
     private func finishNewProject(_ project: Project, clips: [Clip], picked: Int, failure: String,
                                   failureDetail: String?) {
+        store.markImporting(nil)
         isBusy = false
-        UIApplication.shared.isIdleTimerDisabled = false
+        StayAwake.letGo()
+        // With a phone that is almost full, that is the likely reason and not the internet or iCloud.
+        let phoneFull = HomeImportWords.phoneIsAlmostFull
         guard !clips.isEmpty else {
             store.delete(project.id)
             Haptics.warning()
             notice = failure
-            noticeDetail = failureDetail
+            noticeDetail = phoneFull ? HomeImportWords.phoneFullHelp : failureDetail
             return
         }
         var filled = project
@@ -278,7 +328,7 @@ struct HomeView: View {
         Haptics.warning()
         pendingOpen = filled.id
         notice = HomeImportWords.leftOut(missing: missing, picked: picked)
-        noticeDetail = HomeImportWords.leftOutHelpOnHome(missing: missing)
+        noticeDetail = phoneFull ? HomeImportWords.phoneFullHelp : HomeImportWords.leftOutHelpOnHome(missing: missing)
     }
 }
 
@@ -396,6 +446,8 @@ private struct HomeProjectCard: View {
     let project: Project
     let onOpen: () -> Void
     let onDelete: () -> Void
+    /// How much room this video's own copies take on the phone, for example "1.4 GB". Empty until it is counted.
+    @State private var sizeText = ""
 
     private var lengthText: String {
         if project.clips.isEmpty {
@@ -438,6 +490,13 @@ private struct HomeProjectCard: View {
                             .foregroundColor(Theme.textDim)
                             .lineLimit(1)
                             .minimumScaleFactor(0.7)
+                        if !sizeText.isEmpty {
+                            Text(T("Takes \(sizeText) on the phone", "फोनमा \(sizeText) ठाउँ लिएको छ"))
+                                .font(Theme.smallFont)
+                                .foregroundColor(Theme.textDim)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                        }
                     }
                     Spacer(minLength: 0)
                 }
@@ -475,6 +534,34 @@ private struct HomeProjectCard: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .cardStyle()
+        .task(id: project.modifiedAt) {
+            await loadSize()
+        }
+    }
+
+    /// Adds up the files of this video off the main thread: old cards are what fills the phone,
+    /// and the card is the place to see it.
+    @MainActor private func loadSize() async {
+        let folder = ProjectStore.shared.folder(for: project.id)
+        let bytes = await Task.detached(priority: .utility) { () -> Int64 in
+            ProjectStore.bytes(in: folder)
+        }.value
+        if Task.isCancelled { return }
+        sizeText = HomeProjectCard.roomText(bytes)
+    }
+
+    /// 1_400_000_000 -> "1.4 GB", 245_000_000 -> "245 MB". Under 1 MB there is nothing worth saying.
+    /// Written by hand and not with ByteCountFormatter, which follows the phone's own language and
+    /// can write the digits in another script: numbers stay 0-9 in this app.
+    private static func roomText(_ bytes: Int64) -> String {
+        let megabytes = Double(bytes) / 1_000_000
+        if megabytes < 1 {
+            return ""
+        }
+        if megabytes >= 1000 {
+            return String(format: "%.1f GB", megabytes / 1000)
+        }
+        return String(format: "%.0f MB", megabytes)
     }
 }
 

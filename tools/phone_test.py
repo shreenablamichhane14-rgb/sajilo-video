@@ -84,32 +84,51 @@ def bundles() -> tuple[str | None, str | None]:
     return app, runner
 
 
-def developer_services_answer() -> bool:
-    """True when the phone's developer services can be reached, which means the developer image is mounted."""
-    res = pmd3("developer", "dvt", "proclist", timeout=60, tunnel=True)
-    if res is None or res.returncode != 0:
-        return False
+def test_service_listed() -> bool | None:
+    """True when the phone offers the service that runs UI tests (testmanagerd). It is listed only while
+    Apple's developer image is mounted. "developer dvt proclist" is no proof: on iOS 26 it answers without
+    the image. None when the phone could not be asked."""
+    if not RSD:
+        return None
+
+    async def ask() -> bool:
+        from pymobiledevice3.remote.remote_service_discovery import RemoteServiceDiscoveryService
+
+        rsd = RemoteServiceDiscoveryService((RSD[1], int(RSD[2])))
+        await rsd.connect()
+        try:
+            services = (rsd.peer_info or {}).get("Services", {})
+            return any("testmanagerd" in name for name in services)
+        finally:
+            with contextlib.suppress(Exception):
+                await rsd.close()
+
     try:
-        return len(json.loads(res.stdout)) > 0
-    except json.JSONDecodeError:
-        return False
+        return asyncio.run(asyncio.wait_for(ask(), 45))
+    except Exception:  # noqa: BLE001 - a probe: no answer is an answer too
+        return None
 
 
 def mount_developer_image() -> bool:
-    """The developer services need Apple's developer image. It stays mounted until the phone restarts, so
-    ask first: the mount command itself can wait for minutes on a phone that already has the image."""
-    if developer_services_answer():
+    """The test service needs Apple's developer image. It stays mounted until the phone restarts. Mounting
+    needs the phone unlocked: on a locked phone the mount command waits without a word."""
+    if test_service_listed():
         print("developer image: already mounted")
         return True
-    res = pmd3("mounter", "auto-mount", timeout=240, tunnel=True)
-    if developer_services_answer():
-        print("developer image: mounted")
-        return True
+    started = time.time()
+    res = pmd3("mounter", "auto-mount", timeout=300, tunnel=True)
+    took = int(time.time() - started)
+    for _ in range(6):
+        if test_service_listed():
+            print(f"developer image: mounted ({took} s)")
+            return True
+        time.sleep(5)
     if res is None:
-        print("the developer image could not be mounted in 240 s: is the phone unlocked and on the cable?")
+        print("the developer image could not be mounted in 300 s: is the phone unlocked and on the cable?")
     else:
         out = clean((res.stdout or "") + (res.stderr or "")).strip().splitlines()
-        print("the developer services do not answer:", (out[-1][-160:] if out else "no message"))
+        print(f"the test service is not offered after the mount command ({took} s):",
+              (out[-1][-200:] if out else "no message"))
     return False
 
 

@@ -79,9 +79,34 @@ struct EditorPreviewArea: View {
                 if vm.isBuilding {
                     spinner
                 }
+                if showsQuietLine {
+                    quietLine
+                }
             }
         }
         .clipped()
+    }
+
+    /// The phone's own volume is nearly off while she expects to hear something. Not while she
+    /// records her voice: the player is muted on purpose then.
+    private var showsQuietLine: Bool {
+        guard vm.phoneIsQuiet, !vm.player.isMuted, !SampleSeeder.isUITest else { return false }
+        return vm.isPlaying || vm.activeTool == EditorTool.music || vm.activeTool == EditorTool.effects
+    }
+
+    private var quietLine: some View {
+        Text(T("The phone's sound is turned down. Press the volume button on its left side.",
+               "फोनको आवाज सानो छ। फोनको देब्रे छेउको आवाज बढाउने बटन थिच्नुहोस्।"))
+            .font(Theme.smallFont)
+            .foregroundColor(Color.white)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity)
+            .background(Color.black.opacity(0.78))
+            .frame(maxHeight: .infinity, alignment: .bottom)
+            .allowsHitTesting(false)
     }
 
     /// A ring that follows the finger at once. The picture itself catches up a moment later.
