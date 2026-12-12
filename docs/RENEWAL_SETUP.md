@@ -12,6 +12,7 @@ minutes: five on the PC, ten with the phone's owner, five for the proof.
 | Step 7: the automation renews with the phone locked and the cable out | Proven (see "The proof") |
 | Step 8: WireGuard switches itself on | Set: WireGuard's first page shows "On-Demand" under the tunnel |
 | A renewal on a later day with nobody touching the phone | Not yet seen |
+| What happens to the old signing profiles (one is left behind per app at every renewal) | Not known: see "Old profiles" |
 
 ## Say this to the owner first
 - The app will still say "expires in 7 days". A free signature never lasts longer. What changes is who
@@ -164,6 +165,17 @@ nobody answers on a locked phone. Measured on 2026-12-12:
 A helper answer slower than about ten seconds on top of a start from nothing passes the 27 seconds. What
 becomes of such a run on a locked phone was not seen: count it as lost. The next plug or unplug tries
 again.
+
+## Old profiles
+SideStore's refresh installs a new signing profile for each app and removes nothing (its source:
+`RefreshAppOperation` only installs; removal exists only for deactivating an app). After the first day 29
+profiles were on the phone: 19 for the app, 8 for SideStore, 2 of a test app that had already been removed.
+Each is valid for 7 days. Whether iOS clears expired ones by itself was not seen yet: the first one ends on
+2026-12-18 at 14:46 UTC. `python ~/.claude/tools/iphone/phone.py profiles` lists them, oldest first.
+
+If they turn out to stay: a charger automation that fires four times a day leaves about 3,000 a year. Then
+either make the automation fire once a day (Time of Day instead of Charger), or remove expired ones from a
+PC now and then (`python -m pymobiledevice3 provision remove <uuid>`; never the newest one of an app).
 
 ## Traps (each one cost real time once)
 | What you see | Why | What to do |

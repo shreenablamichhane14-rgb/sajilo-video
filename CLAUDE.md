@@ -178,6 +178,12 @@ CI runners, as measured:
    - NOT yet seen, so this issue stays open: a renewal on a later day with nobody touching the phone.
      When the phone is next on the PC's cable, `python tools/expiry.py` must show a signing time that
      nobody caused by hand.
+   - To look at on the same later day: every renewal leaves the old signing profile on the phone
+     (SideStore's refresh installs the new one and removes nothing; 29 were there after the first day,
+     the oldest made 2026-12-11 14:46 UTC, each valid 7 days). Whether iOS clears expired ones by itself
+     is not known. If that oldest one is still listed after 2026-12-18 14:46 UTC, they pile up, and with
+     the charger automation that would be thousands in a year: then let the automation fire once a day
+     only, or remove expired ones from a PC (`python -m pymobiledevice3 provision remove <uuid>`).
    - Nothing on the phone can move the date itself: it sits inside the profile Apple signed, so the app
      will always say "7 days". An expired app keeps its videos and installing over it brings them back.
      Deleting the app icon is the only thing that loses them.
