@@ -150,10 +150,13 @@ CI runners, as measured:
    - On the phone itself only SideStore can renew with a free Apple ID. Prepared, NOT set up yet. Its usual
      helper app (LocalDevVPN) left the App Store on 2026-12-10 and building it needs a paid account, so the
      free way left is the official WireGuard app with SideStore's built-in proxy, which SideStore's own docs
-     call outdated. It also needs a pairing file made once on a computer (`tools/phone_pairing.py`, with
-     pymobiledevice3), a sign-in workaround (SideStore issues 1745 and 1790), and a Shortcuts automation
-     for the weekly refresh. The owner must be at the phone for it: App Store, "Allow VPN", Trust, the
-     Apple ID password.
+     call outdated (the code is still in its newest build, with "WireGuard Server Parameters" under
+     Connection Config). It also needs a pairing file made once on a computer (`tools/phone_pairing.py`:
+     over the cable, with pymobiledevice3, no question on the phone), a sign-in workaround (SideStore
+     issues 1745 and 1790), and a Shortcuts automation for the weekly refresh. SideStore gives an app the
+     bundle id `<original>.<team id>`, the same as Sideloadly, so installing the IPA through it replaces
+     the app in place and the videos stay. The owner must be at the phone for it: App Store, "Allow
+     VPN", the Apple ID password.
    - One free Apple ID cannot have two automatic renewers: SideStore replaces the signing certificate that
      Sideloadly made. Once SideStore renews, switch Sideloadly's automatic renewal off for this app and keep
      the PC as the manual rescue.
