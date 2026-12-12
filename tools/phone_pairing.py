@@ -10,12 +10,13 @@ What happens:
   2. python tools/phone_pairing.py --out <folder outside the repo>
      pairs through the phone's `com.apple.dt.remotepairingdeviced.lockdown` service. Because the cable
      connection is already trusted, the phone shows no question. The pairing is then checked once.
-  3. The script writes <folder>/rp_pairing_file.plist: a text property list with `public_key`,
+  3. The script writes <folder>/PairingFile_RemoteRP.plist: a text property list with `public_key`,
      `private_key` (the host's Ed25519 pair), `identifier` (the host identifier the phone stored the
      key under) and, when the phone sent one, `alt_irk` (its 16-byte identity key). These are the
      keys SideStore's parser asks for (minimuxer, `Common/PairingFile.swift`: the first three).
   4. With --push <bundle id> it also copies the file into that app's Documents folder on the phone,
-     where the Files app shows it under "On My iPhone".
+     where the Files app shows it under "On My iPhone". A fresh SideStore still asks for the file once:
+     pick it there (it accepts .plist, .xml, .mobiledevicepairing).
 
 The older way, when the service of step 2 is missing: open a tunnel in an elevated shell
 (`python -m pymobiledevice3 lockdown start-tunnel --script-mode` prints HOST PORT) and pass
@@ -41,7 +42,8 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT_NAME = "rp_pairing_file.plist"
+# The name SideStore itself stores a remote pairing under (its AppConstants.Pairing.remotePairingFileName).
+OUT_NAME = "PairingFile_RemoteRP.plist"
 TUNNEL_SERVICE = "com.apple.internal.dt.coredevice.untrusted.tunnelservice"
 
 
