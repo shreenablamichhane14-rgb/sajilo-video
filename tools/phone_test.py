@@ -9,7 +9,8 @@ app, and started over USB with pymobiledevice3. It drives the real app on the re
   python tools/phone_test.py --shots-only     # only pull the screenshots of the last run
 
 Needs: the app and the runner sideloaded (tools/sideload.py, twice), Developer Mode on, the phone
-UNLOCKED and left alone while the test taps through the app (about four minutes).
+UNLOCKED and left alone while the test taps through the app (about four minutes). A locked phone
+answers "Locked" to every request to open an app, and the developer image cannot be mounted on it.
 The app's test mode shows only its own "Sample" project: real videos are never shown, changed or deleted.
 
 Exit codes: 0 the test passed, 1 it failed, 2 it could not be started.
@@ -17,6 +18,8 @@ Exit codes: 0 the test passed, 1 it failed, 2 it could not be started.
 from __future__ import annotations
 
 import argparse
+import asyncio
+import contextlib
 import json
 import os
 import re
@@ -110,52 +113,106 @@ def mount_developer_image() -> bool:
     return False
 
 
+def phone_is_locked(app: str) -> bool | None:
+    """True when the phone is locked, False when it is unlocked, None when it could not be asked.
+    It asks the phone to bring the app to the front: a locked phone refuses with the reason "Locked"
+    ("Unable to launch ... because the device was not, or could not be, unlocked"). On an unlocked phone
+    the app simply opens, which the test does a moment later anyway."""
+    if not RSD:
+        return None
+
+    def words(value: object, depth: int = 0) -> str:
+        if depth > 6:
+            return ""
+        info = getattr(value, "user_info", None)
+        parts = [str(getattr(value, "domain", "")), str(getattr(value, "code", ""))]
+        if isinstance(info, dict):
+            for item in info.values():
+                parts.append(item if isinstance(item, str) else words(item, depth + 1))
+        return " ".join(parts)
+
+    async def ask() -> bool | None:
+        from pymobiledevice3.remote.remote_service_discovery import RemoteServiceDiscoveryService
+        from pymobiledevice3.services.dvt.instruments.dvt_provider import DvtProvider
+        from pymobiledevice3.services.dvt.instruments.process_control import ProcessControl
+
+        rsd = RemoteServiceDiscoveryService((RSD[1], int(RSD[2])))
+        await rsd.connect()
+        try:
+            async with DvtProvider(rsd) as dvt, ProcessControl(dvt) as control:
+                await control.launch(bundle_id=app, arguments=[], kill_existing=False,
+                                     start_suspended=False, environment={})
+            return False
+        except Exception as error:  # noqa: BLE001 - every refusal is read for its reason
+            text = words(getattr(error, "error", error)) + " " + str(error)
+            return True if "Locked" in text or "unlocked" in text else None
+        finally:
+            with contextlib.suppress(Exception):
+                await rsd.close()
+
+    try:
+        return asyncio.run(asyncio.wait_for(ask(), 45))
+    except Exception:  # noqa: BLE001 - the probe must never stop the test
+        return None
+
+
 def run_test(app: str, runner: str, language: str, timeout: int, log: Path) -> int:
+    """Starts the XCUITest runner. pymobiledevice3 writes one line per event into `log`:
+    "[case]  start  Class/method", "[case]  finish Class/method  status=passed dur=...",
+    "[case]  FAIL   Class/method  message  (file:line)", "[suite] finish ... run=1 fail=0 ..."."""
+    log.parent.mkdir(parents=True, exist_ok=True)
+    if log.exists():
+        log.unlink()
+    console = log.with_name("phone_test.console.log")
     cmd = [sys.executable, "-m", "pymobiledevice3", "developer", "dvt", "xcuitest", runner,
            "--target-bundle-id", app, "--env", f"TARGET_BUNDLE_ID={app}", "--env", f"UI_LANGUAGE={language}",
-           "--timeout", str(timeout), *RSD]
+           "--timeout", str(timeout), "--output-log", str(log), *RSD]
     env = dict(os.environ, MSYS_NO_PATHCONV="1", PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
-    log.parent.mkdir(parents=True, exist_ok=True)
     started = time.time()
-    interesting = re.compile(r"Test Case|Test Suite|SAJILO-UI|error:|failed|passed|Executed \d+ test|XCTAssert|Terminating|crash", re.I)
-    with log.open("w", encoding="utf-8", errors="replace") as out:
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
-                                errors="replace", env=env)
-        assert proc.stdout is not None
-        try:
-            for raw in proc.stdout:
-                line = clean(raw.rstrip())
-                out.write(line + "\n")
-                out.flush()
-                if interesting.search(line):
-                    print(f"[{int(time.time() - started):4d}s] {line[-200:]}", flush=True)
-                if time.time() - started > timeout + 120:
-                    proc.kill()
-                    print("the test ran past its time limit and was stopped")
-                    break
-        finally:
-            code = proc.wait()
-    print(f"test process ended with {code} after {int(time.time() - started)} s; full log: {log}")
-    return code
+    interesting = re.compile(r"^\[(case|suite|plan)\]|SAJILO-UI|error:|XCTAssert|crash", re.I)
+    shown = 0
+    with console.open("w", encoding="utf-8", errors="replace") as out:
+        proc = subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT, env=env)
+        while True:
+            code = proc.poll()
+            if log.exists():
+                lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+                for line in lines[shown:]:
+                    if interesting.search(line):
+                        print(f"[{int(time.time() - started):4d}s] {clean(line)[:220]}", flush=True)
+                shown = len(lines)
+            if code is not None:
+                break
+            if time.time() - started > timeout + 120:
+                proc.kill()
+                print("the test ran past its time limit and was stopped")
+                code = proc.wait()
+                break
+            time.sleep(2)
+    tail = clean(console.read_text(encoding="utf-8", errors="replace")).strip().splitlines()
+    if code != 0 and tail:
+        for line in tail[-12:]:
+            print("  tool:", line[:220])
+    print(f"test process ended with {code} after {int(time.time() - started)} s; log: {log}")
+    return int(code or 0)
 
 
-def pull_shots(runner: str, dest: Path, labels: list[str]) -> int:
-    """Screenshots lie in the runner's own Documents/shots. Pulled one by one: their names are in the log."""
-    dest.mkdir(parents=True, exist_ok=True)
-    got = 0
-    for label in labels:
-        local = dest / (label + ".png")
-        res = pmd3("apps", "pull", runner, f"/Documents/shots/{label}.png", str(local), timeout=60)
-        if res is not None and res.returncode == 0 and local.exists() and local.stat().st_size > 0:
-            got += 1
-    return got
+def pull_shots(runner: str, dest: Path) -> int:
+    """Screenshots lie in the runner's own Documents/shots; the folder is pulled as a whole."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    res = pmd3("apps", "pull", runner, "/Documents/shots", str(dest), timeout=300)
+    if res is None or res.returncode != 0:
+        why = clean(((res.stdout or "") + (res.stderr or "")) if res else "timed out").strip().splitlines()
+        print("screenshots could not be pulled:", (why[-1][-160:] if why else "no message"))
+    return len(list(dest.rglob("*.png"))) if dest.exists() else 0
 
 
 def verdict(log: Path) -> tuple[int, int, list[str]]:
     text = log.read_text(encoding="utf-8", errors="replace") if log.exists() else ""
-    passed = len(re.findall(r"Test Case '.*' passed", text))
-    failed = len(re.findall(r"Test Case '.*' failed", text))
-    problems = sorted(set(m.strip()[-220:] for m in re.findall(r".*(?:error: |XCTAssert|not on screen|cannot tap|did not ).*", text)))
+    finished = re.findall(r"^\[case\]\s+finish\s+(\S+)\s+status=(\S+)", text, re.M)
+    passed = sum(1 for _, status in finished if "pass" in status.lower())
+    failed = sum(1 for _, status in finished if "pass" not in status.lower())
+    problems = [clean(line)[-260:] for line in re.findall(r"^\[case\]\s+FAIL.*$", text, re.M)]
     return passed, failed, problems[:40]
 
 
@@ -167,6 +224,10 @@ def main() -> int:
     ap.add_argument("--timeout", type=int, default=900)
     ap.add_argument("--name", default="", help="folder name under build_artifacts (default: phone-<language>-<time>)")
     ap.add_argument("--shots-only", action="store_true")
+    ap.add_argument("--keep-awake", action="store_true",
+                    help="afterwards leave the normal app in front with the screen kept on (for a next run)")
+    ap.add_argument("--wait-unlock", type=int, default=0, metavar="MINUTES",
+                    help="when the phone is locked, wait up to this many minutes for it to be unlocked")
     ap.add_argument("--rsd", nargs=2, metavar=("HOST", "PORT"), default=None,
                     help="use a tunnel that is already open (from: pymobiledevice3 lockdown start-tunnel)")
     args = ap.parse_args()
@@ -190,22 +251,34 @@ def main() -> int:
                 tunnel = open_tunnel()
                 if tunnel is None:
                     print("no fast tunnel (needs an elevated shell): going on with the slow built-in one")
+            if phone_is_locked(app):
+                print("THE PHONE IS LOCKED: unlock it and leave it on the cable, then run this again"
+                      " (or use --wait-unlock to start by itself once it is unlocked)")
+                if not args.wait_unlock:
+                    return 2
+                waited = time.time()
+                while phone_is_locked(app):
+                    if time.time() - waited > args.wait_unlock * 60:
+                        print(f"still locked after {args.wait_unlock} minutes: giving up")
+                        return 2
+                    time.sleep(20)
+                print(f"unlocked after {int((time.time() - waited) / 60)} min: starting in 20 s")
+                time.sleep(20)
             if not mount_developer_image():
                 return 2
             code = run_test(app, runner, args.language, args.timeout, log)
+            # The test leaves the app in test mode (only "Sample" is shown). Start it again as the normal
+            # app, so whoever picks the phone up sees the real videos. With --keep-awake the screen then
+            # stays on while the app is in front (the app's -keepAwake switch): the next run needs no unlock.
+            extra = " -keepAwake" if args.keep_awake else ""
+            pmd3("developer", "dvt", "launch", app + extra, timeout=60, tunnel=True)
     finally:
         if tunnel is not None:
             tunnel.kill()
 
-    text = log.read_text(encoding="utf-8", errors="replace") if log.exists() else ""
-    labels = re.findall(r"SAJILO-UI: shot (ui-\d+-[A-Za-z0-9._-]+)", text)
-    seen: list[str] = []
-    for label in labels:
-        if label not in seen:
-            seen.append(label)
-    got = pull_shots(runner, dest / "shots", seen) if seen else 0
+    got = pull_shots(runner, dest / "shots")
     passed, failed, problems = verdict(log)
-    print(f"screenshots: {got} of {len(seen)} pulled into {dest / 'shots'}")
+    print(f"screenshots: {got} pulled into {dest / 'shots'}")
     print(f"test cases passed: {passed}, failed: {failed}")
     for line in problems:
         print("  problem:", line)

@@ -51,6 +51,7 @@ struct RootView: View {
         // A new language redraws everything (the language switch is on the home screen only).
         .id(settings.language)
         .task {
+            SampleSeeder.keepAwakeIfAsked()
             await SampleSeeder.seedIfAsked()
         }
     }
@@ -91,6 +92,16 @@ enum SampleSeeder {
         }
         project.clips = clips
         store.save(project)
+    }
+
+    /// Launched with `-keepAwake` (by tools/phone_test.py, between two test runs on a real phone) this is
+    /// the normal app with the person's own videos; only the screen does not lock while it is in front,
+    /// so the next test run needs nobody to unlock the phone.
+    @MainActor
+    static func keepAwakeIfAsked() {
+        if CommandLine.arguments.contains("-keepAwake") {
+            keepAwake()
+        }
     }
 
     private static var awakeTimer: Timer?
