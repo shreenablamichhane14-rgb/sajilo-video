@@ -418,6 +418,13 @@ final class SmokeUITests: XCTestCase {
         shot("home")
 
         if tap("home.help") {
+            // The simulator swallowed this tap once (CI run 49124702970: Home stayed as it was for 20 s, and
+            // the rest of the walk passed). One more tap after 6 quiet seconds; a Help that never opens still
+            // fails below.
+            if !el("help.close").waitForExistence(timeout: 6), !el("help.close").exists, el("home.help").exists {
+                print("SAJILO-UI: Help did not open after 6 s, tapping it once more")
+                tap("home.help")
+            }
             if need("help.close") {
                 settle(0.6)
                 shot("help")
