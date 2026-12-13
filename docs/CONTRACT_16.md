@@ -179,7 +179,9 @@ Text (`TextPanel`): for the chosen text a row "How it moves" with `text.motion.<
 Blend: `transition.flash` and `transition.zoom` exist already.
 
 Styles: every style keeps `template.<id>` and `offer.template.<id>`; the new styles are `love`,
-`memories` and `party`.
+`memories` and `party`. Added after the first build (build 8): `VideoTemplate.earlierLooks` holds the
+look each style gave before 1.6, and `isOwnLook` counts it as the style's own, so changing or removing a
+style on a video saved before 1.6 also replaces that old look. A look she chose herself still stays.
 
 Magic (`MagicPanel`, written by the maintainer while the parts were being built, do not change it): a
 card "Clear, bright picture" with two choices, `magic.polish.on` ("Yes, make it clear") and

@@ -12,8 +12,19 @@ Machine- and person-specific notes (which phone, which Apple ID keys, the instal
 `CLAUDE.local.md`, which is gitignored. The repo is PUBLIC: no names, e-mails, Apple IDs, device numbers, team
 ids or home paths in any committed file, and never commit `build_artifacts/` (its install screenshots show them).
 
-## Current State (2026-12-12)
-- Version 1.5 (build 6) on `main`. The history from 1.0 is under "Recent Changes".
+## Current State (2026-12-13)
+- Version 1.6 (build 8) on `main` since 2026-12-13: CI run 49110183329 passed all 187 unit tests and the
+  walk-through (English; Nepali passed on build 7, run 49109174023). Build 7 is on her phone since 18:12. The history from 1.0 is under "Recent Changes".
+- New in 1.6 (his asks that day: real filters and templates "like capcut", better green screen, audio, fun
+  sounds and effects, and "an engine to further polish the given video quality"): twelve real colour grades
+  with a strength control (`LookGrades`, `LookRenderer`); a new Effects tool with moving effects drawn into
+  the picture (confetti, hearts, balloons, glow, old film and more; `EffectRenderer`, `EffectParticles`,
+  `VisualEffectsPanel`); green screen with spill removal, edge cleaning, drawn backdrops and "Keep only the
+  person" without a green screen (Vision, `PersonCutout`, `ChromaBackdropArt`); music start, soft start and
+  end, louder or later fun sounds, ten new fun sounds; moving texts and stickers; three new styles (Love,
+  Memories, Party) with picture tiles; the polish engine (`PolishRenderer`: measures each file once, then
+  corrects light, haze and colour and sharpens; on for new videos, off for videos saved before 1.6, a choice
+  in Magic). The contract for all of it: `docs/CONTRACT_16.md`.
 - What is in it: record (the system camera) or pick from Photos (up to 60, fetched three at a time, with a
   Stop button after a long iCloud wait); a one-time welcome page that asks for the language; the "What is this
   video for?" start with nine templates and "Just make it nice" (`AutoDirector`), last time's style first;
@@ -99,6 +110,19 @@ CI runners, as measured:
 - Plain English in docs, no em-dashes, no emojis in code comments.
 
 ## Recent Changes
+- 2026-12-13, 1.6 "real looks and effects" (branch `v16`, build 8): his asks, in his words: improve "the
+  chromakey, audio, sound effects features and effects more", "capcut has awesome filter/templates not just
+  the booring text overlay that you call filter in the app", "an engine to further polish the given video
+  quality in the end", and stop the "all apps have been refreshed" pop-up. Built by parallel agents against
+  `docs/CONTRACT_16.md` (looks, effects drawing, particles, the Effects panel, audio, green screen, sounds,
+  styles, moving texts, walk-through), the polish engine by hand. First CI run (49106794541): the app and
+  every test compiled after one fix (`MusicTrack` clashes with AudioToolbox's type of that name in a test
+  file that imports AVFoundation: write `Sajilo.MusicTrack`); 182 of 186 unit tests and the whole
+  walk-through passed in English (the walk-through now takes 17 minutes on Apple silicon, it was 10). The
+  two failed tests measured outlines that Core Image keeps on whole pixels (fixed in the tests, build 8).
+  Also in build 8: a style now knows its look from before 1.6 (`VideoTemplate.earlierLooks`), so on her
+  older videos changing or removing a style no longer leaves the old look behind. The hands test for the
+  laptop (`ios/UITests/HandsUITests.swift`, skipped unless HANDS=1) came in from the `hands` branch.
 - 2026-12-12, afternoon: the renewal now starts by itself. A Shortcuts automation (Charger, connected and
   disconnected, Run Immediately, "Refresh All Apps") renewed both apps when the cable was pulled, and again
   with the phone locked and the cable out (5.7 s); a start of SideStore from nothing on replug took 15.3 s.
@@ -175,9 +199,15 @@ CI runners, as measured:
      (the lock was recorded from the PC four seconds before the pull) and the cable out, and 15.3 s when
      SideStore had to start from nothing. The Shortcuts app had to be installed from the App Store first:
      it was not on the phone. WireGuard's On-Demand Activation is on (read from its screen).
-   - NOT yet seen, so this issue stays open: a renewal on a later day with nobody touching the phone.
-     When the phone is next on the PC's cable, `python tools/expiry.py` must show a signing time that
-     nobody caused by hand.
+   - SEEN 2026-12-13: a renewal on a later day that nobody pressed for. The charger automation renewed
+     both apps at 15:43 (SideStore's log, `BackgroundRefreshAppsOperation`, 4.6 s). One try earlier that
+     day had failed ("Failed to Refresh Apps, The network connection was lost"), which the design allows.
+   - FIXED 2026-12-13: the card "All apps have been refreshed." that stayed on her screen after every
+     renewal until Done was tapped (his complaint). It is the action's own answer, shown because the
+     action's hidden "Show When Run" was on; the automation now runs an action with it off, put in from
+     the PC through the phone's clipboard (`docs/RENEWAL_SETUP.md`, "Step 9"). Proven by a test
+     automation with the same action: renewal SUCCESS, no card. SideStore's own notification after a
+     FAILED renewal still shows, on purpose.
    - To look at on the same later day: every renewal leaves the old signing profile on the phone
      (SideStore's refresh installs the new one and removes nothing; 29 were there after the first day,
      the oldest made 2026-12-11 14:46 UTC, each valid 7 days). Whether iOS clears expired ones by itself
