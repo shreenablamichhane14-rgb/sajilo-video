@@ -120,6 +120,20 @@ CI runners, as measured:
 - Plain English in docs, no em-dashes, no emojis in code comments.
 
 ## Recent Changes
+- 2026-12-13 (evening), the walk-through in parts (test code and the workflow only, the app is unchanged):
+  `ios-build` takes a `walk` input, read by `wants(_:)` in `ios/UITests/SmokeUITests.swift`: `all`,
+  `base` (the start and the end only), `none`, or tool names such as `visual,greenScreen`. The start
+  (Home, Help, the editor, the offer) and the end (undo, redo, save, Home) always run. The first proof
+  failed (run 49120812476): visual and greenScreen were "scrolled out of sight", because the walk's
+  `reveal()` dragged the tool row from its leftmost visible button, so each drag left the screen at
+  once (the whole walk never needed it: closing a tool recentres the row on it). `0ba916b` starts the
+  drags inside what shows, with the row's More button as the fallback. The second proof (run 49124702970)
+  passed both tools and the end, but the simulator swallowed the tap on Help once: Home stayed for 20 s
+  with no sheet. `ac3ea8f` taps once more after 6 quiet seconds; a Help that never opens still fails.
+  Proofs afterwards: the whole walk in Nepali on `0ba916b` passed (run 49125645987: 187 unit tests, the
+  walk-through 1011 s); `walk=base` on `ac3ea8f` passed (run 49127931329: 187 unit tests, the walk-through
+  181 s, Help opened at the first tap). So a change to one tool is checked in about 3 minutes of
+  walk-through instead of 17. Merged into `main`, where the push walks everything.
 - 2026-12-13, 1.6 "real looks and effects" (build 8, on `main` as `295c935`; installed on her phone 19:09): his asks, in his words: improve "the
   chromakey, audio, sound effects features and effects more", "capcut has awesome filter/templates not just
   the booring text overlay that you call filter in the app", "an engine to further polish the given video
