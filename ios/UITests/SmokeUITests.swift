@@ -8,6 +8,7 @@ import XCTest
 /// Screenshots go into the test result and as PNG files into SHOTS_DIR (xcodebuild passes
 /// TEST_RUNNER_SHOTS_DIR on as SHOTS_DIR) or, when that is not set (a real phone), into the test runner's own
 /// Documents/shots folder, from where they are pulled over USB.
+/// WALK (TEST_RUNNER_WALK in CI) can shorten the walk to some tools: see `wants(_:)`.
 ///
 /// Controls are found only by accessibility identifier, never by their words, so the wording and the
 /// language can change freely. Visibility is judged from frames, never with `isHittable`: asking XCTest for
@@ -380,6 +381,16 @@ final class SmokeUITests: XCTestCase {
         Thread.sleep(forTimeInterval: seconds)
     }
 
+    /// The parts of the walk to run come from WALK: empty or "all" runs every part, a list such as
+    /// "visual,filter" only those tools (names as in `openTool`, plus "delete"). The start (Home, the editor,
+    /// the ready-made edit) and the end (undo, redo, save, Home) always run, so a short walk still proves
+    /// that the video opens and saves. A short walk is how a small change is checked in a few minutes.
+    private func wants(_ part: String) -> Bool {
+        let raw = (ProcessInfo.processInfo.environment["WALK"] ?? "").trimmingCharacters(in: .whitespaces)
+        if raw.isEmpty || raw.lowercased() == "all" { return true }
+        return raw.split(separator: ",").contains { $0.trimmingCharacters(in: .whitespaces) == part }
+    }
+
     // MARK: - The walk through the app
 
     func testWholeApp() throws {
@@ -431,7 +442,7 @@ final class SmokeUITests: XCTestCase {
         settle(0.5)
 
         // Every tool, once
-        if openTool("magic") {
+        if wants("magic"), openTool("magic") {
             // Since 1.6: "Clear, bright picture" (the polish engine), off for one picture and on again.
             tapWellInPanel("magic.polish.off")
             settle(1.5)
@@ -445,7 +456,7 @@ final class SmokeUITests: XCTestCase {
             shot("magic-applied")
             closeTool()
         }
-        if openTool("template") {
+        if wants("template"), openTool("template") {
             tapInPanel("template.birthday")
             settle(2.5)
             shot("style-birthday")
@@ -455,14 +466,14 @@ final class SmokeUITests: XCTestCase {
         reveal("clip.0", rowPrefix: "clip.")
         tap("clip.0", rowPrefix: "clip.")
         settle(0.8)
-        if openTool("trim") {
+        if wants("trim"), openTool("trim") {
             tapInPanel("trim.end.minus")
             tapInPanel("trim.end.minus")
             settle(1.2)
             shot("trim-shortened")
             closeTool()
         }
-        if openTool("split") {
+        if wants("split"), openTool("split") {
             let scrubber = el("editor.scrubber")
             if scrubber.exists {
                 scrubber.adjust(toNormalizedSliderPosition: 0.12)
@@ -473,7 +484,7 @@ final class SmokeUITests: XCTestCase {
             shot("split-done")
             closeTool()
         }
-        if openTool("text") {
+        if wants("text"), openTool("text") {
             tapInPanel("text.add")
             settle(1.0)
             dismissKeyboardIfShown()
@@ -487,7 +498,7 @@ final class SmokeUITests: XCTestCase {
             shot("text-moving")
             closeTool()
         }
-        if openTool("music") {
+        if wants("music"), openTool("music") {
             tapInPanel("music.tune.happy")
             settle(1.2)
             shot("music-chosen")
@@ -513,7 +524,7 @@ final class SmokeUITests: XCTestCase {
             shot("music-start-soft")
             closeTool()
         }
-        if openTool("effects") {
+        if wants("effects"), openTool("effects") {
             tapInPanel("sfx.applause")
             // choosing a sound glides the list down to "Put it here": let it come to rest
             settle(0.9)
@@ -532,7 +543,7 @@ final class SmokeUITests: XCTestCase {
         }
         // The steps above played parts of the video. The clip tools below work on the clip under the playhead.
         backToClip(1)
-        if openTool("filter") {
+        if wants("filter"), openTool("filter") {
             // Since 1.6 the looks are a grid that scrolls up and down.
             revealWellInPanel("filter.vivid")
             tapInPanel("filter.vivid")
@@ -550,7 +561,7 @@ final class SmokeUITests: XCTestCase {
         }
         // Since 1.6: "Effects", things that move over a clip. Falling paper stays on every clip, so the save
         // at the end shows that a video with an effect can be saved.
-        if openTool("visual") {
+        if wants("visual"), openTool("visual") {
             tapWellInPanel("visual.confetti")
             settle(2.0)
             shot("effect-confetti")
@@ -565,19 +576,19 @@ final class SmokeUITests: XCTestCase {
             closeTool()
         }
         backToClip(1)
-        if openTool("speed") {
+        if wants("speed"), openTool("speed") {
             tapInPanel("speed.fast")
             settle(1.5)
             shot("speed-fast")
             closeTool()
         }
-        if openTool("volume") {
+        if wants("volume"), openTool("volume") {
             tapInPanel("volume.mute")
             settle(0.8)
             shot("sound-off")
             closeTool()
         }
-        if openTool("sticker") {
+        if wants("sticker"), openTool("sticker") {
             tapInPanel("sticker.0")
             settle(1.2)
             shot("sticker-added")
@@ -588,27 +599,27 @@ final class SmokeUITests: XCTestCase {
             closeTool()
         }
         backToClip(1)
-        if openTool("adjust") {
+        if wants("adjust"), openTool("adjust") {
             tapInPanel("adjust.brightness.plus")
             tapInPanel("adjust.brightness.plus")
             settle(1.2)
             shot("light-brighter")
             closeTool()
         }
-        if openTool("rotate") {
+        if wants("rotate"), openTool("rotate") {
             tapInPanel("rotate.mirror")
             tapInPanel("rotate.fill")
             settle(1.2)
             shot("turned")
             closeTool()
         }
-        if openTool("format") {
+        if wants("format"), openTool("format") {
             tapInPanel("format.vertical")
             settle(2.0)
             shot("shape-tall")
             closeTool()
         }
-        if openTool("transition") {
+        if wants("transition"), openTool("transition") {
             tapInPanel("transition.dissolve")
             settle(1.2)
             shot("blend-soft")
@@ -620,7 +631,7 @@ final class SmokeUITests: XCTestCase {
             shot("blend-zoom")
             closeTool()
         }
-        if openTool("greenScreen") {
+        if wants("greenScreen"), openTool("greenScreen") {
             tapInPanel("green.on")
             settle(2.5)
             shot("green-asked")
@@ -652,12 +663,12 @@ final class SmokeUITests: XCTestCase {
             }
             closeTool()
         }
-        if openTool("voice") {
+        if wants("voice"), openTool("voice") {
             // No microphone on the simulator and a system question would cover the screen: look only.
             need("voice.record", timeout: 5)
             closeTool()
         }
-        if openTool("arrange") {
+        if wants("arrange"), openTool("arrange") {
             tapInPanel("arrange.later")
             settle(1.5)
             shot("order-moved")
@@ -665,15 +676,17 @@ final class SmokeUITests: XCTestCase {
         }
 
         // Delete asks first: look at the question, then keep the clip
-        reveal("tool.delete", rowPrefix: "tool.")
-        settle(0.4)
-        if tap("tool.delete", rowPrefix: "tool.") {
-            if need("tool.delete.no", timeout: 8) {
-                need("tool.delete.yes", timeout: 3)
-                settle(0.5)
-                shot("delete-question")
-                tap("tool.delete.no")
-                settle(0.5)
+        if wants("delete") {
+            reveal("tool.delete", rowPrefix: "tool.")
+            settle(0.4)
+            if tap("tool.delete", rowPrefix: "tool.") {
+                if need("tool.delete.no", timeout: 8) {
+                    need("tool.delete.yes", timeout: 3)
+                    settle(0.5)
+                    shot("delete-question")
+                    tap("tool.delete.no")
+                    settle(0.5)
+                }
             }
         }
 

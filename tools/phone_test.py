@@ -175,7 +175,7 @@ def phone_is_locked(app: str) -> bool | None:
         return None
 
 
-def run_test(app: str, runner: str, language: str, timeout: int, log: Path) -> int:
+def run_test(app: str, runner: str, language: str, timeout: int, log: Path, walk: str = "all") -> int:
     """Starts the XCUITest runner. pymobiledevice3 writes one line per event into `log`:
     "[case]  start  Class/method", "[case]  finish Class/method  status=passed dur=...",
     "[case]  FAIL   Class/method  message  (file:line)", "[suite] finish ... run=1 fail=0 ..."."""
@@ -184,7 +184,7 @@ def run_test(app: str, runner: str, language: str, timeout: int, log: Path) -> i
         log.unlink()
     console = log.with_name("phone_test.console.log")
     cmd = [sys.executable, "-m", "pymobiledevice3", "developer", "dvt", "xcuitest", runner,
-           "--target-bundle-id", app, "--env", f"TARGET_BUNDLE_ID={app}", "--env", f"UI_LANGUAGE={language}",
+           "--target-bundle-id", app, "--env", f"TARGET_BUNDLE_ID={app}", "--env", f"UI_LANGUAGE={language}", "--env", f"WALK={walk}",
            "--timeout", str(timeout), "--output-log", str(log), *RSD]
     # PYTHONUTF8: pymobiledevice3 opens the --output-log file with the default encoding, and on Windows
     # that is cp1252: the first Nepali label in the log ended the whole run.
@@ -247,6 +247,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--language", default="en", choices=["en", "ne"])
     ap.add_argument("--timeout", type=int, default=900)
+    ap.add_argument("--walk", default="all",
+                    help="parts of the walk-through: all, or tools such as visual,filter (start and save always run)")
     ap.add_argument("--name", default="", help="folder name under build_artifacts (default: phone-<language>-<time>)")
     ap.add_argument("--shots-only", action="store_true")
     ap.add_argument("--keep-awake", action="store_true",
@@ -291,7 +293,7 @@ def main() -> int:
                 time.sleep(20)
             if not mount_developer_image():
                 return 2
-            code = run_test(app, runner, args.language, args.timeout, log)
+            code = run_test(app, runner, args.language, args.timeout, log, walk=args.walk)
             # The test leaves the app in test mode (only "Sample" is shown). Start it again as the normal
             # app, so whoever picks the phone up sees the real videos. With --keep-awake the screen then
             # stays on while the app is in front (the app's -keepAwake switch): the next run needs no unlock.

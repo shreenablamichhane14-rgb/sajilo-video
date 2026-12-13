@@ -20,6 +20,10 @@ on:
         description: "Language of the walk-through and its screenshots (en or ne)"
         type: string
         default: "en"
+      walk:
+        description: "Parts of the walk-through: all, none, or a list of tools such as visual,filter"
+        type: string
+        default: "all"
 
 concurrency:
   # One run per branch, runner and language: an English and a Nepali walk-through can run side by side.
@@ -159,16 +163,23 @@ jobs:
 
       - name: Tests on the simulator
         working-directory: ios
+        env:
+          WALK_INPUT: ${{ inputs.walk }}
         run: |
           set -o pipefail
+          # WALK: the parts of the walk-through ("all", a list such as "visual,filter", or "none" for unit tests only).
+          WALK="${WALK_INPUT:-all}"
+          SKIP=""
+          if [ "$WALK" = "none" ]; then SKIP="-skip-testing:SajiloUITests"; fi
           # xcodebuild hands TEST_RUNNER_ variables to the test with the prefix taken off.
-          TEST_RUNNER_SHOTS_DIR="$RUNNER_TEMP/shots" TEST_RUNNER_UI_LANGUAGE="${{ inputs.ui_language || 'en' }}" xcodebuild \
+          TEST_RUNNER_WALK="$WALK" TEST_RUNNER_SHOTS_DIR="$RUNNER_TEMP/shots" TEST_RUNNER_UI_LANGUAGE="${{ inputs.ui_language || 'en' }}" xcodebuild \
             -project Sajilo.xcodeproj \
             -scheme Sajilo \
             -destination "id=$UDID" \
             -derivedDataPath build-sim \
             -resultBundlePath "$RUNNER_TEMP/test.xcresult" \
             CODE_SIGN_IDENTITY=- \
+            $SKIP \
             test 2>&1 | tee test.log | grep -E "error:|Test Case|Executed|TEST SUCCEEDED|TEST FAILED|SAJILO-TEST|\*\* " || true
           grep -q "TEST SUCCEEDED" test.log
 
