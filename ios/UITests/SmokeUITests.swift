@@ -29,8 +29,13 @@ final class SmokeUITests: XCTestCase {
         let language = env["UI_LANGUAGE"] ?? "en"
         app.launchArguments += ["-uiTestSample", "YES", "-language", language.isEmpty ? "en" : language]
         if let folder = shotsFolder {
-            try? FileManager.default.removeItem(at: folder)
+            // Only this test's own pictures of an earlier run go. In CI the unit tests write their
+            // gallery pictures into the same folder earlier in the same run, and those must stay.
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+            for file in files where file.lastPathComponent.hasPrefix("ui-") {
+                try? FileManager.default.removeItem(at: file)
+            }
         }
         app.launch()
     }
