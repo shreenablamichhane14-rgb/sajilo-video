@@ -376,6 +376,38 @@ final class TemplateTests: XCTestCase {
         XCTAssertEqual(project.soundEffects, [ownSound])
     }
 
+    /// A video saved before 1.6 with a style carries that style's look of then (Birthday gave Vivid). It is
+    /// still the style's look: a new style replaces it and taking the style off clears it, while a look
+    /// she chose herself stays.
+    func testALookFromAStyleBefore16IsStillTheStyles() throws {
+        let birthday = try style("birthday")
+        let family = try style("family")
+        XCTAssertEqual(VideoTemplate.earlierLooks["birthday"], FilterKind.vivid)
+        XCTAssertNotEqual(birthday.filter, FilterKind.vivid, "the test needs a look that changed in 1.6")
+
+        var saved = sampleProject()
+        birthday.apply(to: &saved)
+        // As 1.5 saved it: the old look on the clips, except one she changed herself.
+        for index in saved.clips.indices {
+            saved.clips[index].filter = FilterKind.vivid
+        }
+        saved.clips[0].filter = FilterKind.mono
+
+        var changed = saved
+        family.apply(to: &changed)
+        XCTAssertEqual(changed.clips[0].filter, FilterKind.mono, "her own look stays")
+        for index in changed.clips.indices.dropFirst() {
+            XCTAssertEqual(changed.clips[index].filter, family.filter, "clip \(index) takes the new style's look")
+        }
+
+        var plain = saved
+        VideoTemplate.removeTemplate(from: &plain)
+        XCTAssertEqual(plain.clips[0].filter, FilterKind.mono, "her own look stays")
+        for index in plain.clips.indices.dropFirst() {
+            XCTAssertEqual(plain.clips[index].filter, FilterKind.none, "clip \(index) loses the old style's look")
+        }
+    }
+
     func testALookSheChoseHerselfStays() throws {
         let first = try style("birthday")
         let second = try style("family")

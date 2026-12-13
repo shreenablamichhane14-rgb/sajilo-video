@@ -88,16 +88,23 @@ final class OverlayMotionTests: XCTestCase {
             XCTAssertEqual(aSecondLater, blockRect, "\(name): at its own place and size a second later")
             XCTAssertTrue(pop.placed(at: start + 1) === pop.image, "\(name): the drawn picture itself a second later")
 
+            // Core Image keeps outlines on whole pixels, so the top is flat for a few steps (0.25 to 0.33 s
+            // for this block): the middle of that flat top is the peak.
             var largest: CGFloat = 0
-            var largestAt: Double = 0
+            var firstAt: Double = 0
+            var lastAt: Double = 0
             for step in 0..<45 {
                 let time: Double = start + Double(step) * 0.01
                 let ratio: CGFloat = extent(of: pop, at: time).width / width
-                if ratio > largest {
+                if ratio > largest + 0.0001 {
                     largest = ratio
-                    largestAt = time - start
+                    firstAt = time - start
+                    lastAt = firstAt
+                } else if abs(ratio - largest) <= 0.0001 {
+                    lastAt = time - start
                 }
             }
+            let largestAt: Double = (firstAt + lastAt) / 2
             XCTAssertEqual(largest, 1.12, accuracy: 0.03, "\(name): a little past its own size")
             XCTAssertEqual(largestAt, 0.7 * 0.45, accuracy: 0.05, "\(name): largest near 70 percent of the way")
             XCTAssertEqual(extent(of: pop, at: start + 0.45), blockRect, "\(name): settled after 0.45 s")

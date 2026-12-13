@@ -329,6 +329,23 @@ extension VideoTemplate {
     /// on clips that have none, and the first tune of the app at this loudness). She did not choose these
     /// herself, so the first style that is put on such a video may replace them.
     static let plainLook: FilterKind = FilterKind.vivid
+
+    /// The look each style gave before 1.6, when the real colour grades came. A video saved then still
+    /// carries it on its clips, and there it is the style's look, not one she chose: changing the style or
+    /// taking it off replaces it the same way as the style's present look.
+    static let earlierLooks: [String: FilterKind] = [
+        "birthday": FilterKind.vivid, "festival": FilterKind.vivid, "family": FilterKind.warm,
+        "travel": FilterKind.chrome, "prayer": FilterKind.warm, "wedding": FilterKind.warm,
+        "baby": FilterKind.bright, "food": FilterKind.vivid,
+    ]
+
+    /// True when a clip's look is this style's own: the look it gives now, or the one it gave before 1.6.
+    func isOwnLook(_ look: FilterKind) -> Bool {
+        if look == filter {
+            return true
+        }
+        return VideoTemplate.earlierLooks[id] == look
+    }
     static let plainMusicVolume: Double = 0.35
     static var plainTuneID: String? {
         return BuiltInMusic.all.first?.id
@@ -394,7 +411,7 @@ extension VideoTemplate {
             let look = project.clips[index].filter
             var lookIsFree = look == FilterKind.none
             if let old = earlier {
-                if look == old.filter {
+                if old.isOwnLook(look) {
                     lookIsFree = true
                 }
             } else if look == VideoTemplate.plainLook {
@@ -528,7 +545,7 @@ extension VideoTemplate {
         guard let style = earlier else { return }
 
         for index in project.clips.indices {
-            if style.filter != FilterKind.none && project.clips[index].filter == style.filter {
+            if style.filter != FilterKind.none && style.isOwnLook(project.clips[index].filter) {
                 project.clips[index].filter = FilterKind.none
             }
             if style.effect != EffectKind.none && project.clips[index].effect == style.effect {

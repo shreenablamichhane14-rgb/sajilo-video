@@ -306,10 +306,11 @@ final class PolishTests: XCTestCase {
         let place = CGRect(x: 0, y: 218.75, width: 360, height: 202.5)
         let picture = CIImage(color: CIColor(red: 0.8, green: 0.6, blue: 0.2)).cropped(to: place)
         let out = PolishRenderer.finish(picture, canvasRect: canvas, tuning: PolishTuning.plain)
-        XCTAssertEqual(out.extent.minX, place.minX, accuracy: 0.01)
-        XCTAssertEqual(out.extent.minY, place.minY, accuracy: 0.01)
-        XCTAssertEqual(out.extent.width, place.width, accuracy: 0.01)
-        XCTAssertEqual(out.extent.height, place.height, accuracy: 0.01)
+        // Core Image keeps a cut picture's outline on whole pixels (218.75 to 421.25 becomes 218 to 422), so
+        // the outline to keep is the picture's own.
+        XCTAssertEqual(out.extent, picture.extent, "the finished picture keeps its own outline")
+        XCTAssertEqual(picture.extent.minY, place.minY, accuracy: 1.0)
+        XCTAssertEqual(picture.extent.height, place.height, accuracy: 2.0)
 
         let inside = pixel(of: out, x: 180, y: 320)
         XCTAssertEqual(inside[0], 0.8, accuracy: 0.02)
