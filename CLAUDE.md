@@ -37,7 +37,8 @@ ids or home paths in any committed file, and never commit `build_artifacts/` (it
 - How it was checked is in "Recent Changes" for each version. In short: the unit tests (engine with real
   exports, timeline, templates, robustness, the kept sources, stills, the smaller copy) and the tap-through of
   every screen run on the simulator in CI, in English and in Nepali; the same tap-through can run on the real
-  phone (`tools/phone_test.py`).
+  phone (`tools/phone_test.py`). Since 2026-12-13 it can also run in parts (`walk`, step 3 of the build
+  loop below): a change to one tool is walked in about 3 minutes on CI instead of 17.
 - Not verified by anything automatic: the camera, the Photos picker, the microphone, "More music" downloads
   (no network in tests), behaviour with long 4K HDR clips, the welcome page (the test skips it on purpose).
 - The 7-day signature: since 2026-12-12 the phone renews the app by itself through SideStore. A Shortcuts
