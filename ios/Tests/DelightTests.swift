@@ -1,11 +1,15 @@
 import AVFoundation
+import CoreGraphics
 import CoreImage
+import UIKit
 import XCTest
 @testable import Sajilo
 
 // Version 1.5, the polish round: every second photo steps back instead of coming closer, and the opening
 // and closing words of a style stand on a soft dark veil, with larger letters on a wide video. These
-// tests check the numbers behind that. No test here renders a frame, needs the network or depends on timing.
+// tests check the numbers behind that. Since 1.6 also the pictures on the style tiles: her first clip in
+// each style's look with its moving effect. The only pictures drawn here are those small tile pictures;
+// no test renders a video frame, needs the network or depends on timing.
 
 final class DelightTests: XCTestCase {
 
@@ -180,5 +184,179 @@ final class DelightTests: XCTestCase {
         XCTAssertEqual(numbers[clips[0].id] ?? -1, 0, "The first photo comes closer")
         XCTAssertEqual(numbers[clips[1].id] ?? -1, 1, "The second photo steps back")
         XCTAssertEqual(numbers[clips[2].id] ?? -1, 2, "The third photo comes closer again")
+    }
+
+    // MARK: - The pictures on the style tiles
+
+    /// A small still with something in it, as a photo has: a sky, a field, a sun and a red house.
+    private func tileStill() -> UIImage {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 320, height: 240), format: format)
+        return renderer.image { context in
+            UIColor(red: 0.45, green: 0.62, blue: 0.85, alpha: 1).setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 320, height: 140))
+            UIColor(red: 0.35, green: 0.55, blue: 0.25, alpha: 1).setFill()
+            context.fill(CGRect(x: 0, y: 140, width: 320, height: 100))
+            UIColor(red: 0.98, green: 0.88, blue: 0.55, alpha: 1).setFill()
+            context.cgContext.fillEllipse(in: CGRect(x: 220, y: 24, width: 60, height: 60))
+            UIColor(red: 0.78, green: 0.25, blue: 0.22, alpha: 1).setFill()
+            context.fill(CGRect(x: 60, y: 96, width: 80, height: 96))
+        }
+    }
+
+    /// The red, green, blue and alpha bytes of a picture, drawn at its own pixel size.
+    private func channels(of image: UIImage) throws -> (width: Int, height: Int, values: [UInt8]) {
+        let picture: CGImage = try XCTUnwrap(image.cgImage, "The picture has no pixels")
+        let width: Int = picture.width
+        let height: Int = picture.height
+        var values: [UInt8] = [UInt8](repeating: 0, count: width * height * 4)
+        let space: CGColorSpace = CGColorSpaceCreateDeviceRGB()
+        let info: UInt32 = CGImageAlphaInfo.premultipliedLast.rawValue
+        let drawn: Bool = values.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: width, height: height,
+                                          bitsPerComponent: 8, bytesPerRow: width * 4, space: space,
+                                          bitmapInfo: info) else { return false }
+            context.draw(picture, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        XCTAssertTrue(drawn, "The picture could not be read")
+        return (width: width, height: height, values: values)
+    }
+
+    /// How far apart two pictures of the same size are: the mean difference of red, green and blue, from
+    /// 0 (the very same) to 1.
+    private func difference(_ first: UIImage, _ second: UIImage) throws -> Double {
+        let one = try channels(of: first)
+        let two = try channels(of: second)
+        XCTAssertEqual(one.width, two.width, "Both pictures must be of one size")
+        XCTAssertEqual(one.height, two.height, "Both pictures must be of one size")
+        guard one.values.count == two.values.count, one.values.count >= 4 else { return 0 }
+        var sum: Double = 0
+        var index: Int = 0
+        while index + 3 < one.values.count {
+            sum += abs(Double(one.values[index]) - Double(two.values[index]))
+            sum += abs(Double(one.values[index + 1]) - Double(two.values[index + 1]))
+            sum += abs(Double(one.values[index + 2]) - Double(two.values[index + 2]))
+            index += 4
+        }
+        let pixels: Double = Double(one.values.count / 4)
+        return sum / (pixels * 3 * 255)
+    }
+
+    private func saveTileShot(_ image: UIImage, _ name: String) {
+        guard let path = ProcessInfo.processInfo.environment["SHOTS_DIR"], !path.isEmpty,
+              let data = image.jpegData(compressionQuality: 0.9) else { return }
+        let directory = URL(fileURLWithPath: path, isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? data.write(to: directory.appendingPathComponent("gallery-styles-\(name).jpg"))
+    }
+
+    /// Every style tile shows the same still in the style's own look with its own moving effect: a picture
+    /// of the tile's size, clearly unlike the plain picture of "No style", and unlike every other style that
+    /// shares its look. "Simple" moves nothing and is only checked for its size.
+    func testEveryStyleTileShowsItsOwnPicture() throws {
+        let still = tileStill()
+        let rect: CGRect = TemplateTileArt.canvasRect
+        let plain = try XCTUnwrap(TemplateTileArt.plainPicture(on: still), "The plain picture of No style")
+        let plainPixels: CGImage = try XCTUnwrap(plain.cgImage)
+        XCTAssertEqual(plainPixels.width, Int(rect.width))
+        XCTAssertEqual(plainPixels.height, Int(rect.height))
+        saveTileShot(plain, "plain")
+
+        var pictures: [String: UIImage] = [:]
+        for template in TemplateLibrary.all {
+            let picture = try XCTUnwrap(TemplateTileArt.picture(for: template, on: still), "\(template.id): no picture")
+            let pixels: CGImage = try XCTUnwrap(picture.cgImage, template.id)
+            XCTAssertEqual(pixels.width, Int(rect.width), template.id)
+            XCTAssertEqual(pixels.height, Int(rect.height), template.id)
+            pictures[template.id] = picture
+            saveTileShot(picture, template.id)
+        }
+
+        // The control: the same style drawn a second time is the very same picture, so a difference
+        // below comes from the style and not from the drawing.
+        let birthday = try XCTUnwrap(TemplateLibrary.template(id: "birthday"))
+        let firstDrawing = try XCTUnwrap(pictures["birthday"])
+        let secondDrawing = try XCTUnwrap(TemplateTileArt.picture(for: birthday, on: still))
+        let same: Double = try difference(firstDrawing, secondDrawing)
+        XCTAssertEqual(same, 0, accuracy: 0.0001, "The same style must give the same picture")
+
+        for template in TemplateLibrary.all where template.id != "simple" {
+            let picture = try XCTUnwrap(pictures[template.id])
+            let apart: Double = try difference(picture, plain)
+            XCTAssertGreaterThan(apart, 0.02, "\(template.id): its tile must look unlike the plain picture")
+        }
+
+        // Styles with the same look are told apart by their moving effect.
+        let styles: [VideoTemplate] = TemplateLibrary.all
+        var pairs: Int = 0
+        for first in 0..<styles.count {
+            for second in (first + 1)..<styles.count where styles[first].filter == styles[second].filter {
+                let one = try XCTUnwrap(pictures[styles[first].id])
+                let two = try XCTUnwrap(pictures[styles[second].id])
+                let apart: Double = try difference(one, two)
+                XCTAssertGreaterThan(apart, 0.002,
+                                     "\(styles[first].id) and \(styles[second].id) must not look the same")
+                pairs += 1
+            }
+        }
+        XCTAssertGreaterThan(pairs, 0, "This test needs two styles with the same look")
+    }
+
+    /// The tiles get their pictures from her first clip, made one after another and kept: the Styles panel
+    /// shows at once what the first question made, and nothing is made twice.
+    @MainActor
+    func testTheTilePicturesAreMadeFromTheFirstClipAndKept() async throws {
+        try copySample("sample_photo.jpg", as: "first.jpg")
+        let clip = try MediaProbe.photoClip(fileName: "first.jpg", mediaFolder: folder)
+        var project = Project(name: "Tiles")
+        project.clips = [clip]
+        let source = project
+        let key: String = TemplateTileArt.key(for: source)
+        XCTAssertFalse(key.isEmpty)
+        XCTAssertTrue(TemplateTileArt.keptPictures(for: key).isEmpty, "A new clip has no pictures yet")
+
+        // The first question: one picture for every style, in the order of the tiles.
+        let width: Int = Int(TemplateTileArt.canvasRect.width)
+        var asked: [String] = []
+        await TemplateTileArt.makeMissing(for: source, mediaFolder: folder, withPlain: false) { name, picture in
+            asked.append(name)
+            XCTAssertEqual(picture.cgImage?.width ?? 0, width, name)
+        }
+        XCTAssertEqual(asked, TemplateLibrary.all.map { $0.id })
+
+        // The Styles panel afterwards: the styles are kept, only the plain picture of "No style" is made.
+        var panel: [String] = []
+        await TemplateTileArt.makeMissing(for: source, mediaFolder: folder, withPlain: true) { name, _ in
+            panel.append(name)
+        }
+        XCTAssertEqual(panel, [TemplateTileArt.plainKey])
+        XCTAssertEqual(TemplateTileArt.keptPictures(for: key).count, TemplateLibrary.all.count + 1)
+
+        // Once more: everything is there, nothing is made.
+        var again: [String] = []
+        await TemplateTileArt.makeMissing(for: source, mediaFolder: folder, withPlain: true) { name, _ in
+            again.append(name)
+        }
+        XCTAssertTrue(again.isEmpty)
+
+        // Another first clip is another key, with no pictures yet.
+        var other = source
+        other.clips.insert(Clip(kind: .photo, fileName: "second.jpg", sourceDuration: 0,
+                                displayWidth: 1200, displayHeight: 900, hasAudio: false), at: 0)
+        XCTAssertNotEqual(TemplateTileArt.key(for: other), key)
+
+        // A video without a clip, or whose first file is gone: no picture and no failure.
+        var nothing: [String] = []
+        await TemplateTileArt.makeMissing(for: Project(name: "Empty"), mediaFolder: folder, withPlain: true) { name, _ in
+            nothing.append(name)
+        }
+        await TemplateTileArt.makeMissing(for: other, mediaFolder: folder, withPlain: true) { name, _ in
+            nothing.append(name)
+        }
+        XCTAssertTrue(nothing.isEmpty)
+        XCTAssertTrue(TemplateTileArt.keptPictures(for: TemplateTileArt.key(for: other)).isEmpty)
     }
 }

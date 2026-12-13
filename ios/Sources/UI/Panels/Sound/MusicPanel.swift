@@ -4,7 +4,8 @@ import PhotosUI
 import UniformTypeIdentifiers
 
 // The "Music" panel: the tunes that ship with the app (each can be heard first), the sound of one of
-// her own videos, or a song from the Files app. When music is set: its name, how loud, and Remove.
+// her own videos, or a song from the Files app. When music is set: its name, how loud, where the song
+// starts (5 seconds a press), whether it comes in softly, and Remove.
 
 // MARK: - Hearing a tune before choosing it
 
@@ -67,6 +68,15 @@ struct MusicPanel: View {
     @State private var showMore = false
     /// The music that was on the video when "More music" was opened, to tell afterwards whether she chose a song.
     @State private var musicBeforeMore: MusicTrack?
+    /// Her own song file whose length has been measured, nil when none was measured yet.
+    @State private var measuredSongFile: String?
+    /// The length of that file in seconds, 0 when it could not be read.
+    @State private var measuredSongLength: Double = 0
+
+    /// One press moves the place where the song starts by this many seconds.
+    private static let startStep: Double = 5
+    /// "Start the song softly": the song comes in over this many seconds.
+    private static let softStartSeconds: Double = 2.0
 
     init(vm: EditorViewModel) {
         _vm = ObservedObject(wrappedValue: vm)
@@ -146,6 +156,16 @@ struct MusicPanel: View {
         .onDisappear {
             preview.stop()
         }
+        .task(id: ownSongFile) {
+            // The length of her own song says how late it may start. Measured once for each file.
+            let name: String = ownSongFile
+            guard !name.isEmpty, measuredSongFile != name else { return }
+            let seconds: Double = await MediaProbe.duration(of: vm.mediaFolder.appendingPathComponent(name))
+            if !Task.isCancelled {
+                measuredSongLength = seconds
+                measuredSongFile = name
+            }
+        }
     }
 
     // MARK: More songs from the free library
@@ -191,6 +211,8 @@ struct MusicPanel: View {
             }
             StepSlider(T("How loud", "आवाज कति ठूलो"), value: volumeBinding, range: 0...1, step: 0.1,
                        valueText: volumeText, id: "music.volume")
+            startRow(track)
+            MusicSoftStartButton(isOn: track.fadeIn > 0.05, action: { toggleSoftStart() })
             QuietDangerButton(T("Remove music", "गीत हटाउनुहोस्"), icon: "trash", id: "music.remove") {
                 removeMusic()
             }
@@ -199,6 +221,89 @@ struct MusicPanel: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.bg)
         .clipShape(RoundedRectangle(cornerRadius: Theme.corner, style: .continuous))
+    }
+
+    // MARK: Where the song starts
+
+    /// "Where the song starts": a button that moves the place 5 seconds earlier, the place itself, a
+    /// button that moves it 5 seconds later, and one sentence that says what the number means.
+    private func startRow(_ track: MusicTrack) -> some View {
+        let step: Int = Int(MusicPanel.startStep)
+        let offset: Double = startOffset(of: track)
+        let length: Double? = songLength(track)
+        let latest: Double = max((length ?? 0) - MusicPanel.startStep, 0)
+        let canEarlier: Bool = offset > 0.001
+        let canLater: Bool = offset < latest - 0.001
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(T("Where the song starts", "गीत कहाँबाट सुरु गर्ने"))
+                .font(Theme.bodyFont)
+                .foregroundColor(Theme.text)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) {
+                MusicStartStepButton(title: T("\(step) seconds earlier", "\(step) सेकेन्ड अघि"),
+                                     icon: "minus",
+                                     canPress: canEarlier,
+                                     id: "music.start.minus",
+                                     action: { moveStart(by: -MusicPanel.startStep) })
+                Text(TimeText.clock(offset))
+                    .font(Theme.headFont.monospacedDigit())
+                    .foregroundColor(Theme.accent)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .frame(minWidth: 62)
+                    .accessibilityIdentifier("music.start.value")
+                MusicStartStepButton(title: T("\(step) seconds later", "\(step) सेकेन्ड पछि"),
+                                     icon: "plus",
+                                     canPress: canLater,
+                                     id: "music.start.plus",
+                                     action: { moveStart(by: MusicPanel.startStep) })
+            }
+            // The two buttons are as tall as the taller one.
+            .fixedSize(horizontal: false, vertical: true)
+            Text(startLine(offset: offset, length: length))
+                .font(Theme.smallFont)
+                .foregroundColor(Theme.textDim)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// The seconds skipped at the start of the song as a number that can be worked with: never below 0.
+    private func startOffset(of track: MusicTrack) -> Double {
+        return track.startOffset.isFinite ? min(max(track.startOffset, 0), 360_000) : 0
+    }
+
+    /// One plain sentence under the two buttons: what the number between them means.
+    private func startLine(offset: Double, length: Double?) -> String {
+        let skipped: Int = Int(offset.rounded())
+        if skipped <= 0 {
+            if let known = length, known <= MusicPanel.startStep {
+                return T("This song is too short to start later.", "यो गीत छोटो भएकाले पछिबाट सुरु गर्न मिल्दैन।")
+            }
+            return T("The song plays from its beginning.", "गीत सुरुदेखि नै बज्छ।")
+        }
+        if skipped == 1 {
+            return T("The first second of the song is left out.", "गीतको सुरुको 1 सेकेन्ड छोडिन्छ।")
+        }
+        return T("The first \(skipped) seconds of the song are left out.",
+                 "गीतको सुरुको \(skipped) सेकेन्ड छोडिन्छ।")
+    }
+
+    /// Her own song file that is on the video, "" for a tune that ships with the app and for no music.
+    private var ownSongFile: String {
+        guard let track = vm.project.music else { return "" }
+        if let id = track.builtInID, BuiltInMusic.tune(id: id) != nil { return "" }
+        return track.fileName ?? ""
+    }
+
+    /// The length of the song on the video in seconds. nil while her own file is still being measured.
+    private func songLength(_ track: MusicTrack) -> Double? {
+        if let id = track.builtInID, let tune = BuiltInMusic.tune(id: id) {
+            return tune.duration
+        }
+        if let name = track.fileName, !name.isEmpty, measuredSongFile == name {
+            return measuredSongLength
+        }
+        return nil
     }
 
     private var volumeBinding: Binding<Double> {
@@ -273,7 +378,8 @@ struct MusicPanel: View {
     private func choose(_ tune: BuiltInTune) {
         preview.stop()
         let hadMusic = vm.project.music != nil
-        vm.setMusic(MusicTrack(builtInID: tune.id, title: T(tune.titleEN, tune.titleNE), volume: keptVolume()))
+        vm.setMusic(MusicTrack(builtInID: tune.id, title: T(tune.titleEN, tune.titleNE), volume: keptVolume(),
+                               fadeIn: keptFadeIn()))
         note = nil
         if !hadMusic {
             // The card with the name and the loudness appears at the top: show it.
@@ -306,6 +412,46 @@ struct MusicPanel: View {
     private func keptVolume() -> Double {
         if let volume = vm.project.music?.volume, volume >= 0.05 { return volume }
         return 0.45
+    }
+
+    /// A new tune comes in the way she chose for the one before it: softly or at once.
+    private func keptFadeIn() -> Double {
+        return vm.project.music?.fadeIn ?? 0
+    }
+
+    /// Moves the place where the song starts by `seconds` (earlier when negative), never before the
+    /// beginning of the song and never into its last 5 seconds. Then the video plays from its beginning
+    /// as soon as the preview has the change, so she hears where the song starts now.
+    private func moveStart(by seconds: Double) {
+        guard let track = vm.project.music else { return }
+        let now: Double = startOffset(of: track)
+        // While the length of her own song is still being measured the start can only go earlier.
+        var latest: Double = now
+        if let length = songLength(track) {
+            latest = max(length - MusicPanel.startStep, 0)
+        }
+        var wanted: Double = now + seconds
+        if seconds > 0 {
+            wanted = min(wanted, latest)
+            if wanted <= now + 0.001 { return }
+        } else {
+            wanted = max(wanted, 0)
+            if wanted >= now - 0.001 { return }
+        }
+        preview.stop()
+        let place: Double = wanted
+        vm.updateMusic { $0.startOffset = place }
+        TemplatePreview.playFromStart(vm)
+    }
+
+    /// Switches between the song coming in softly and the song starting at once, then plays the video
+    /// from its beginning so she hears the difference.
+    private func toggleSoftStart() {
+        guard let track = vm.project.music else { return }
+        let seconds: Double = track.fadeIn > 0.05 ? 0 : MusicPanel.softStartSeconds
+        preview.stop()
+        vm.updateMusic { $0.fadeIn = seconds }
+        TemplatePreview.playFromStart(vm)
     }
 
     private func showNote(_ text: String, isProblem: Bool) {
@@ -362,7 +508,8 @@ struct MusicPanel: View {
         }
         let cleaned = sound.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let title = cleaned.isEmpty ? T("My song", "मेरो गीत") : cleaned
-        vm.setMusic(MusicTrack(fileName: sound.fileName, title: title, volume: keptVolume()))
+        vm.setMusic(MusicTrack(fileName: sound.fileName, title: title, volume: keptVolume(),
+                               fadeIn: keptFadeIn()))
         Haptics.success()
         showNote(T("This sound is now on your video. Press play to hear it.",
                    "यो आवाज अब तपाईंको भिडियोमा छ। सुन्न \"चलाउनुहोस्\" थिच्नुहोस्।"), isProblem: false)
@@ -430,6 +577,80 @@ private struct MusicTuneRow: View {
             .buttonStyle(PressScaleStyle())
             .accessibilityIdentifier("music.preview.\(tuneID)")
         }
+    }
+}
+
+/// One of the two buttons that move the place where the song starts: a sign with its words under it.
+/// At its limit it is dimmed and does nothing.
+private struct MusicStartStepButton: View {
+    let title: String
+    let icon: String
+    let canPress: Bool
+    let id: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: { Haptics.tap(); action() }) {
+            VStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.system(size: 24, weight: .bold))
+                    .frame(height: 28)
+                Text(title)
+                    .font(Theme.toolFont)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.7)
+            }
+            .foregroundColor(Theme.text)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, minHeight: 76, maxHeight: .infinity)
+            .background(Theme.cardHi)
+            .clipShape(RoundedRectangle(cornerRadius: Theme.corner, style: .continuous))
+        }
+        .buttonStyle(PressScaleStyle())
+        .disabled(!canPress)
+        .opacity(canPress ? 1 : 0.5)
+        .accessibilityIdentifier(id)
+    }
+}
+
+/// "Start the song softly": one wide button. Its second line says in plain words whether it is on or
+/// off and what a press does. On, it is orange with a tick, like the tune that is on the video.
+private struct MusicSoftStartButton: View {
+    let isOn: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: { Haptics.tap(); action() }) {
+            HStack(spacing: 10) {
+                Image(systemName: isOn ? "checkmark" : "speaker.wave.2.fill")
+                    .font(.system(size: 24, weight: .bold))
+                    .frame(width: 34)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(T("Start the song softly", "गीत सानो आवाजबाट बिस्तारै सुरु गर्ने"))
+                        .font(Theme.bodyFont.weight(.semibold))
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.7)
+                    Text(isOn ? T("On. Press to turn it off.", "खुला छ। बन्द गर्न थिच्नुहोस्।")
+                              : T("Off. Press to turn it on.", "बन्द छ। खोल्न थिच्नुहोस्।"))
+                        .font(Theme.toolFont)
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.7)
+                }
+                Spacer(minLength: 0)
+            }
+            .foregroundColor(isOn ? Theme.onAccent : Theme.text)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
+            .background(isOn ? Theme.accent : Theme.cardHi)
+            .clipShape(RoundedRectangle(cornerRadius: Theme.corner, style: .continuous))
+        }
+        .buttonStyle(PressScaleStyle())
+        .accessibilityIdentifier("music.softStart")
     }
 }
 

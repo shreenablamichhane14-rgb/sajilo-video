@@ -127,7 +127,8 @@ fileprivate struct RenderVolumePoint {
 
 /// The loudness of one sound over its time as ONE list of points in time order, and that list written
 /// into the audio mix. Everything that changes the loudness (the cross-fade with a neighbour, the
-/// music's fade at the end, her voice) ends up in the same list, so no two ramps can overlap in time.
+/// music's fades at the start and at the end, her voice) ends up in the same list, so no two ramps can
+/// overlap in time.
 fileprivate enum RenderVolumeCurve {
 
     /// A sound that rises from silence between `startTicks` and `fullFrom`, plays at `volume` until
@@ -786,15 +787,18 @@ fileprivate final class RenderBuildSession {
         trackEnds[musicKey] = cursor
     }
 
-    /// How loud the music is: its own volume from the first second, quieter while she talks, and faded
-    /// out over the last 1.5 s. Does nothing when no music went into the video.
+    /// How loud the music is: it comes in over its `fadeIn` seconds from the start of the video (0: at its
+    /// own volume from the first moment), is quieter while she talks, and goes out over its `fadeOut`
+    /// seconds at the end of the video. `CompositionBuilder.musicFadeTicks` cuts the two fades so that
+    /// they can never meet. Does nothing when no music went into the video.
     func setMusicVolume(_ music: MusicTrack, totalTicks: Int64, talk: RenderTalkPlan) {
         let musicKey: CMPersistentTrackID = 5
         guard let musicInput = self.parameters(for: musicKey) else { return }
         let volume = Float(RenderMath.clamp(music.volume, 0, 1, fallback: 0.45))
-        let fadeTicks = min(Int64(900), totalTicks)
-        let points = RenderVolumeCurve.points(startTicks: 0, fullFrom: 0,
-                                              fullUntil: totalTicks - fadeTicks, endTicks: totalTicks,
+        let fades = CompositionBuilder.musicFadeTicks(fadeIn: music.fadeIn, fadeOut: music.fadeOut,
+                                                      totalTicks: totalTicks)
+        let points = RenderVolumeCurve.points(startTicks: 0, fullFrom: fades.rise,
+                                              fullUntil: totalTicks - fades.fall, endTicks: totalTicks,
                                               volume: volume, talk: talk, quiet: RenderTalkPlan.musicShare)
         RenderVolumeCurve.write(points, to: musicInput)
     }
@@ -925,6 +929,8 @@ enum CompositionBuilder {
     /// It does not change for: filter, adjustments, mirror, fill, background, overlays, volumes, nor for a
     /// green screen's hue, strength, backdrop photo or backdrop colour. A rotation changes it only when it
     /// changes the shape of the picture (the first clip turned by a quarter on the "original" canvas).
+    /// The music's two fades are loudness, like its volume: they do not change it either. Where the song
+    /// starts (`startOffset`) does: other sound goes into the track.
     static func structureKey(for project: Project) -> String {
         var parts: [String] = []
         parts.append("canvas=\(project.canvas.rawValue)")
@@ -1019,6 +1025,12 @@ enum CompositionBuilder {
         var usableClips = 0
         /// The photos met so far. Each photo gets its number, so every second one zooms the other way.
         var photoCount: Int = 0
+        // The polish engine (`Project.polish`): every file is measured once and remembered while the app
+        // runs, so each clip can carry what it needs to look its best. Off: no clip carries anything.
+        var tunings: [String: PolishTuning] = [:]
+        if project.polish {
+            tunings = await PolishAnalyser.tunings(for: project.clips, mediaFolder: mediaFolder)
+        }
 
         for (index, clip) in project.clips.enumerated() {
             if index >= layout.segments.count { break }
@@ -1062,14 +1074,18 @@ enum CompositionBuilder {
             }
             if var usable = layer {
                 usableClips += 1
+                if project.polish {
+                    // A clip that could not be measured is still finished, with its colours left alone.
+                    usable.polish = tunings[clip.fileName] ?? PolishTuning.plain
+                }
                 if clip.chroma != nil {
                     // Green screen: the clip's backdrop. A backdrop video goes on its own track,
                     // 7 for a clip with an even index, 8 for an odd one.
                     let backdropKey: CMPersistentTrackID = index % 2 == 0 ? 7 : 8
                     usable.backdrop = await session.placeBackdrop(for: clip, videoKey: backdropKey,
                                                                   startTicks: startTicks, endTicks: endTicks)
-                    layer = usable
                 }
+                layer = usable
             } else {
                 // Skipped clip: its time stays in the video as plain background.
                 layer = await session.placePlaceholder(clip: clip, videoKey: videoKey,
@@ -1233,6 +1249,30 @@ enum CompositionBuilder {
                                 duration: totalSeconds,
                                 renderSize: renderSize,
                                 structureKey: structureKey(for: project))
+    }
+}
+
+// MARK: - The music's fades
+
+extension CompositionBuilder {
+
+    /// How long the music's two fades are in a video of `totalTicks`, in ticks of 1/600 s: `rise` from
+    /// the start of the video, `fall` to its end. What the project asks for is cut so that the two can
+    /// never meet: with a fade in, each of them gets at most 45 percent of the video. Without a fade in
+    /// nothing can meet the fade out, and it keeps the limit it always had, the length of the video: so
+    /// `fadeIn` 0 with `fadeOut` 1.5 gives exactly the curve of the versions before 1.6.
+    /// Pure and cheap. Never fails: a value that is not a number counts as the default.
+    static func musicFadeTicks(fadeIn: Double, fadeOut: Double, totalTicks: Int64) -> (rise: Int64, fall: Int64) {
+        let total: Int64 = max(totalTicks, 0)
+        // 45 percent of the video in whole ticks, rounded down.
+        let share: Int64 = (total * 9) / 20
+        let askedIn: Int64 = RenderTime.ticks(RenderMath.clamp(fadeIn, 0, 10, fallback: 0))
+        let askedOut: Int64 = RenderTime.ticks(RenderMath.clamp(fadeOut, 0, 10,
+                                                                fallback: MusicTrack.defaultFadeOut))
+        let rise: Int64 = min(askedIn, share)
+        let fallLimit: Int64 = rise > 0 ? share : total
+        let fall: Int64 = min(askedOut, fallLimit)
+        return (rise: rise, fall: fall)
     }
 }
 

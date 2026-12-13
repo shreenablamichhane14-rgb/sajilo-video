@@ -6,6 +6,8 @@ import Combine
 enum EditorTool: String, CaseIterable, Identifiable {
     case magic, template, trim, split, text, music, effects, filter, speed, volume, sticker, adjust, rotate,
          format, transition, greenScreen, voice, arrange
+    /// Moving effects over the picture (since 1.6). `effects` above is the fun sounds tool.
+    case visual
     var id: String { rawValue }
 }
 
@@ -748,6 +750,7 @@ private extension Project {
             c.contrast = min(max(c.contrast, -1), 1)
             c.saturation = min(max(c.saturation, -1), 1)
             c.warmth = min(max(c.warmth, -1), 1)
+            c.filterStrength = min(max(c.filterStrength, 0), 1)
             if c.kind == .video {
                 let length = max(c.sourceDuration, 0.1)
                 let minSpan = min(Clip.minPlayDuration * c.speed, length)
@@ -757,6 +760,7 @@ private extension Project {
             if var key = c.chroma {
                 key.hue = min(max(key.hue, 0), 1)
                 key.strength = min(max(key.strength, 0), 1)
+                key.edge = min(max(key.edge, 0), 1)
                 c.chroma = key
             }
             clips[i] = c
@@ -774,6 +778,8 @@ private extension Project {
         if var m = music {
             m.volume = min(max(m.volume, 0), 1)
             m.startOffset = max(m.startOffset, 0)
+            m.fadeIn = min(max(m.fadeIn, 0), 10)
+            m.fadeOut = min(max(m.fadeOut, 0), 10)
             music = m
         }
         for i in voiceOvers.indices {

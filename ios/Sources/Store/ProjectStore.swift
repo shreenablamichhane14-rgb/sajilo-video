@@ -78,7 +78,9 @@ final class ProjectStore: ObservableObject {
         var number = projects.count + 1
         let names = Set(projects.map { $0.name })
         while names.contains(T("Video", "भिडियो") + " \(number)") { number += 1 }
-        let project = Project(name: T("Video", "भिडियो") + " \(number)")
+        var project = Project(name: T("Video", "भिडियो") + " \(number)")
+        // A new video is polished by itself (the switch is in the Magic tool). Older videos stay as they were.
+        project.polish = true
         _ = mediaFolder(for: project.id)
         save(project)
         return project

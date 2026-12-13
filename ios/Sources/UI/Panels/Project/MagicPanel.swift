@@ -55,7 +55,11 @@ struct MagicPanel: View {
                                        text: T("A soft change from one clip to the next", "एउटा टुक्राबाट अर्कोमा बिस्तारै जाने"))
                         MagicPanelLine(icon: "music.note",
                                        text: T("Gentle music behind it", "पछाडि मीठो धुन"))
+                        MagicPanelLine(icon: "sparkles",
+                                       text: T("A clearer, sharper picture", "अझ सफा र प्रस्ट तस्बिर"))
                     }
+
+                    polishCard
                 }
                 .padding(.bottom, 16)
             }
@@ -84,11 +88,48 @@ struct MagicPanel: View {
         }
     }
 
+    /// The polish engine (`PolishRenderer`): the phone sets right what the camera got wrong and sharpens
+    /// the picture. One choice for the whole video; what she sees in the preview is what is saved.
+    private var polishCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(T("Clear, bright picture", "सफा र उज्यालो तस्बिर"))
+                .font(Theme.headFont)
+                .foregroundColor(Theme.text)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(T("The phone fixes dark, hazy or dull clips by itself and makes the picture sharper.",
+                   "फोनले अँध्यारो, धमिलो वा फिक्का टुक्रा आफैँ मिलाउँछ र तस्बिर प्रस्ट बनाउँछ।"))
+                .font(Theme.bodyFont)
+                .foregroundColor(Theme.textDim)
+                .fixedSize(horizontal: false, vertical: true)
+            ChoiceChip(T("Yes, make it clear", "हुन्छ, सफा बनाउनुहोस्"), icon: "sparkles",
+                       isSelected: vm.project.polish, id: "magic.polish.on") {
+                setPolish(true)
+            }
+            ChoiceChip(T("No, leave it as it is", "पर्दैन, जस्तो छ त्यस्तै राख्नुहोस्"),
+                       isSelected: !vm.project.polish, id: "magic.polish.off") {
+                setPolish(false)
+            }
+        }
+        .padding(Theme.pad)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.cardHi.opacity(0.45))
+        .clipShape(RoundedRectangle(cornerRadius: Theme.corner, style: .continuous))
+    }
+
+    private func setPolish(_ wanted: Bool) {
+        if vm.project.polish == wanted { return }
+        vm.apply { project in
+            project.polish = wanted
+        }
+    }
+
     private func makeBeautiful() {
         let before = vm.project
         let firstTune = BuiltInMusic.all.first
         let tuneTitle = firstTune.map { T($0.titleEN, $0.titleNE) } ?? ""
         vm.apply { project in
+            // A clearer picture is part of "nicer": older videos get the polish engine here too.
+            project.polish = true
             for index in project.clips.indices where project.clips[index].filter == .none {
                 project.clips[index].filter = .vivid
             }

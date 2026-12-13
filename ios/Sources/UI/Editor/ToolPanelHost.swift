@@ -48,6 +48,8 @@ struct ToolPanelHost: View {
             VoicePanel(vm: vm)
         case .arrange:
             ArrangePanel(vm: vm)
+        case .visual:
+            VisualEffectsPanel(vm: vm)
         }
     }
 }

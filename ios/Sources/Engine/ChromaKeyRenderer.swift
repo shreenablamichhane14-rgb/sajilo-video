@@ -3,15 +3,31 @@ import CoreImage
 import Foundation
 import UIKit
 
-/// Green screen: removes one key colour from a picture and finds the key colour of a picture.
-/// Stands alone: it uses no other engine file.
+/// Green screen: makes one key colour of a picture see-through, takes the cast of that colour out of
+/// what stays, cleans the outline, and finds the key colour of a picture. A clip without a cloth is
+/// handed to `PersonCutout`.
 enum ChromaKeyRenderer {
 
     // MARK: - Public API
 
-    /// Makes the key colour see-through (premultiplied alpha), with a soft edge. Greys, white, black and skin
-    /// tones stay. The result has the same extent as the input. `hue` 0...1, `strength` 0...1.
-    static func removeColor(from image: CIImage, hue: Double, strength: Double) -> CIImage {
+    /// What the compositor calls for a green-screen clip. `.color`: the key colour becomes see-through
+    /// (`removeColor` with the key's hue, strength and edge). `.person`: everything but the people does
+    /// (`PersonCutout`). The result has the same extent as the input and premultiplied alpha.
+    static func cutOut(_ image: CIImage, key: ChromaKey) -> CIImage {
+        switch key.mode {
+        case .color:
+            return removeColor(from: image, hue: key.hue, strength: key.strength, edge: key.edge)
+        case .person:
+            return PersonCutout.cutOut(image, edge: key.edge)
+        }
+    }
+
+    /// Makes the key colour see-through (premultiplied alpha). What stays loses the cast of the key colour
+    /// (the green rim on skin, hair and white clothes), and with `edge` above 0 its outline is pulled in a
+    /// little and softened. Greys, white, black and skin tones stay. The result has the same extent as the
+    /// input. `hue` 0...1, `strength` 0...1, `edge` 0...1 (0 = the outline as the colour alone gives it).
+    static func removeColor(from image: CIImage, hue: Double, strength: Double,
+                            edge: Double = ChromaKey.defaultEdge) -> CIImage {
         guard hue.isFinite, strength.isFinite else { return image }
         guard let filter = CIFilter(name: "CIColorCubeWithColorSpace") else { return image }
 
@@ -29,7 +45,8 @@ enum ChromaKeyRenderer {
         filter.setValue(cubeColorSpace, forKey: "inputColorSpace")
 
         guard let output = filter.outputImage else { return image }
-        return output.cropped(to: image.extent)
+        let keyed = output.cropped(to: image.extent)
+        return cleanEdge(of: keyed, edge: edge)
     }
 
     /// Finds the plain background colour of a picture from its border area: a hue 0...1, or nil when the border
@@ -133,11 +150,13 @@ enum ChromaKeyRenderer {
     }
 
     /// Float32 RGBA, premultiplied alpha, red varying fastest (the order Core Image expects).
+    /// Each entry says how see-through a colour becomes and what colour the part that stays gets.
     private static func makeCubeData(keyHue: Double, strength: Double) -> Data {
         let size = cubeDimension
         let inner = 0.035 + 0.11 * strength
         let outer = inner + 0.05
         let step = 1.0 / Double(size - 1)
+        let sixth = 1.0 / 6.0
 
         var cube = [Float](repeating: 0, count: size * size * size * 4)
         var index = 0
@@ -149,23 +168,113 @@ enum ChromaKeyRenderer {
                     let red = Double(redIndex) * step
                     let color = hsv(red: red, green: green, blue: blue)
 
-                    var distance = abs(color.h - keyHue)
-                    if distance > 0.5 { distance = 1.0 - distance }
+                    // How far the hue lies from the key, the short way round the circle. Negative: under it.
+                    var offset = color.h - keyHue
+                    if offset > 0.5 { offset -= 1.0 }
+                    if offset < -0.5 { offset += 1.0 }
+                    let distance = abs(offset)
 
                     let amount = (1.0 - smoothstep(inner, outer, distance))
                         * smoothstep(0.12, 0.30, color.s)
                         * smoothstep(0.08, 0.20, color.v)
                     let alpha = 1.0 - amount
 
-                    cube[index] = Float(red * alpha)
-                    cube[index + 1] = Float(green * alpha)
-                    cube[index + 2] = Float(blue * alpha)
+                    var outRed = red
+                    var outGreen = green
+                    var outBlue = blue
+                    if alpha > 0.0 && color.s > 0.0 && distance < sixth {
+                        // Spill: a pixel that stays but leans towards the key colour (skin, hair or a white
+                        // shirt lit by the green cloth) loses that cast. With the key turned onto pure
+                        // green this is "green may not be more than the larger of red and blue": the key's
+                        // own share goes, the two other channels stay. The share is largest at the key hue
+                        // and nothing a sixth of the circle away, so colours far from the key are untouched.
+                        let closeness = 1.0 - distance * 6.0
+                        let value = color.v * (1.0 - color.s * closeness)
+                        var saturation = 0.0
+                        if value > 0.0 {
+                            saturation = color.v * color.s * (1.0 - closeness) / value
+                        }
+                        let borderHue = offset < 0.0 ? keyHue - sixth : keyHue + sixth
+                        let clean = rgb(hue: borderHue, saturation: saturation, value: value)
+                        outRed = clean.r
+                        outGreen = clean.g
+                        outBlue = clean.b
+                    }
+
+                    cube[index] = Float(outRed * alpha)
+                    cube[index + 1] = Float(outGreen * alpha)
+                    cube[index + 2] = Float(outBlue * alpha)
                     cube[index + 3] = Float(alpha)
                     index += 4
                 }
             }
         }
         return cube.withUnsafeBufferPointer { Data(buffer: $0) }
+    }
+
+    // MARK: - Edge
+
+    /// Shorter side, in pixels, of the reduced picture the outline is worked out on. The outline of a
+    /// larger picture (4K) comes from this size, which looks the same and costs far less.
+    private static let matteShortSide = 720.0
+
+    /// Pulls the outline of what stays in a little and softens it, so that no thin rim of the key colour
+    /// is left around a person. `keyed` comes from the cube: premultiplied alpha, the cast already taken
+    /// out. With `edge` 0 (or a picture too small for an outline) `keyed` comes back untouched.
+    private static func cleanEdge(of keyed: CIImage, edge: Double) -> CIImage {
+        guard edge.isFinite, edge > 0.0 else { return keyed }
+        let extent = keyed.extent
+        guard !extent.isInfinite, !extent.isNull else { return keyed }
+        let shortSide = Double(min(extent.width, extent.height))
+        guard shortSide.isFinite, shortSide >= 8.0 else { return keyed }
+
+        // 1. How much of each pixel stays, as an opaque grey picture: white stays, black goes. Its edge
+        // pixels are repeated outwards, so nothing is pulled in along the border of the picture.
+        let alphaOnly = CIVector(x: 0, y: 0, z: 0, w: 1)
+        var matte = keyed
+            .applyingFilter("CIColorMatrix", parameters: [
+                "inputRVector": alphaOnly,
+                "inputGVector": alphaOnly,
+                "inputBVector": alphaOnly,
+                "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+                "inputBiasVector": alphaOnly
+            ])
+            .cropped(to: extent)
+            .clampedToExtent()
+
+        // 2. Worked out small when the picture is large.
+        let scale = min(1.0, matteShortSide / shortSide)
+        if scale < 1.0 {
+            matte = matte.transformed(by: CGAffineTransform(scaleX: CGFloat(scale), y: CGFloat(scale)))
+        }
+
+        // 3. Pulled in by whole pixels, then softened. Pinholes inside the person (a hair, a grain of
+        // noise) are closed first: pulling in would make each of them larger.
+        let amount = min(edge, 1.0)
+        let reach = amount * 0.006 * shortSide * scale
+        let shrink = reach.rounded()
+        if shrink >= 1.0 {
+            matte = matte
+                .applyingFilter("CIMorphologyMaximum", parameters: [kCIInputRadiusKey: 1.0])
+                .applyingFilter("CIMorphologyMinimum", parameters: [kCIInputRadiusKey: shrink + 1.0])
+        }
+        let softness = max(0.5, reach * 0.5 + 0.25)
+        matte = matte.applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: softness])
+
+        if scale < 1.0 {
+            let back = CGFloat(1.0 / scale)
+            matte = matte.transformed(by: CGAffineTransform(scaleX: back, y: back))
+        }
+
+        // 4. The matte thins the keyed picture: a pixel the colour already took away can never come
+        // back as a dark rim, and where the matte is white the picture is exactly what the cube gave.
+        let clear = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 0)).cropped(to: extent)
+        return keyed
+            .applyingFilter("CIBlendWithMask", parameters: [
+                kCIInputBackgroundImageKey: clear,
+                kCIInputMaskImageKey: matte.cropped(to: extent)
+            ])
+            .cropped(to: extent)
     }
 
     // MARK: - Maths
@@ -197,6 +306,28 @@ enum ChromaKeyRenderer {
         }
         let saturation = maxValue > 0.0 ? delta / maxValue : 0.0
         return (h: hue, s: saturation, v: maxValue)
+    }
+
+    /// The colour of a hue, a saturation and a value. The hue goes round: 1.2 is the same as 0.2.
+    private static func rgb(hue: Double, saturation: Double, value: Double) -> (r: Double, g: Double, b: Double) {
+        let s = min(max(saturation, 0.0), 1.0)
+        let v = min(max(value, 0.0), 1.0)
+        let wrapped = hue - hue.rounded(.down)
+        let scaled = wrapped * 6.0
+        let whole = scaled.rounded(.down)
+        let sector = Int(whole) % 6
+        let fraction = scaled - whole
+        let p = v * (1.0 - s)
+        let q = v * (1.0 - s * fraction)
+        let t = v * (1.0 - s * (1.0 - fraction))
+        switch sector {
+        case 0: return (r: v, g: t, b: p)
+        case 1: return (r: q, g: v, b: p)
+        case 2: return (r: p, g: v, b: t)
+        case 3: return (r: p, g: q, b: v)
+        case 4: return (r: t, g: p, b: v)
+        default: return (r: v, g: p, b: q)
+        }
     }
 
     // MARK: - Picture access

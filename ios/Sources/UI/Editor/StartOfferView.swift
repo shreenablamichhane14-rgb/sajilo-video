@@ -1,11 +1,13 @@
 import SwiftUI
+import UIKit
 
 // The first thing she sees in a new video: "What is this video for?". One tap and the phone makes the
 // whole video: look, music, words, soft changes between the clips, light and colour. The editor lays
 // this view over itself until the question is answered or skipped. Everything stays changeable afterwards.
 //
 // The list of styles scrolls. The two buttons under it ("Just make it nice", "I will do it myself")
-// stay where they are, so they are on screen on every phone without looking for them.
+// stay where they are, so they are on screen on every phone without looking for them. Every style tile
+// shows her own first clip dressed in that style (`TemplateTileArt`), so she sees what each one does.
 
 struct StartOfferView: View {
     @ObservedObject private var vm: EditorViewModel
@@ -14,13 +16,22 @@ struct StartOfferView: View {
     /// The style used last time, nil when none. Read once when the question appears, so the tiles
     /// keep their places while the phone makes the video.
     @State private var lastID: String?
+    /// Which first clip the pictures were made for (`TemplateTileArt.key`).
+    @State private var artKey: String
+    /// Her first clip dressed in each style, by the style's id. A tile shows its emoji until its
+    /// picture is here.
+    @State private var pictures: [String: UIImage]
 
     /// UserDefaults: the id of the style chosen last on this page. Not part of any saved video.
     private static let lastKey = "offer.lastTemplate"
 
+    @MainActor
     init(vm: EditorViewModel) {
         _vm = ObservedObject(wrappedValue: vm)
         _lastID = State(initialValue: StartOfferView.storedLastID())
+        let key: String = TemplateTileArt.key(for: vm.project)
+        _artKey = State(initialValue: key)
+        _pictures = State(initialValue: TemplateTileArt.keptPictures(for: key))
     }
 
     /// The style used last time. The automated test neither reads nor writes it: the test also runs
@@ -63,6 +74,9 @@ struct StartOfferView: View {
                     .padding(.top, 18)
                     .padding(.bottom, 20)
                 }
+                .task(id: TemplateTileArt.key(for: vm.project)) {
+                    await makePictures()
+                }
                 bottomButtons
             }
             .allowsHitTesting(!isWorking)
@@ -95,6 +109,8 @@ struct StartOfferView: View {
     private var grid: some View {
         let rows = templateRows
         let last = lastID
+        // Pictures made for another clip are never shown, not even for one frame.
+        let shown: [String: UIImage] = artKey == TemplateTileArt.key(for: vm.project) ? pictures : [:]
         return VStack(spacing: 10) {
             ForEach(0..<rows.count, id: \.self) { rowIndex in
                 HStack(alignment: .top, spacing: 10) {
@@ -106,6 +122,7 @@ struct StartOfferView: View {
                                          : T(template.blurbEN, template.blurbNE),
                                      isOn: template.id == last,
                                      id: "offer.template." + template.id,
+                                     picture: shown[template.id],
                                      action: { make(with: template) })
                     }
                 }
@@ -155,6 +172,28 @@ struct StartOfferView: View {
         .padding(.bottom, 12)
         .frame(maxWidth: .infinity)
         .background(Theme.card.ignoresSafeArea(.container, edges: .bottom))
+    }
+
+    // MARK: Pictures
+
+    /// Makes the pictures of the style tiles from her first clip, one after another off the main thread;
+    /// each tile shows its own as soon as it is ready. They are kept, so the Styles panel shows them at once.
+    @MainActor
+    private func makePictures() async {
+        let source: Project = vm.project
+        let key: String = TemplateTileArt.key(for: source)
+        var known: [String: UIImage] = key == artKey ? pictures : [:]
+        for (name, picture) in TemplateTileArt.keptPictures(for: key) {
+            known[name] = picture
+        }
+        artKey = key
+        pictures = known
+        await TemplateTileArt.makeMissing(for: source, mediaFolder: vm.mediaFolder, withPlain: false) { name, made in
+            // Only while these pictures are still the ones wanted.
+            if artKey == key {
+                pictures[name] = made
+            }
+        }
     }
 
     // MARK: Actions

@@ -17,5 +17,16 @@ enum BuiltInSoundCatalog {
         BuiltInSound(id: "birds", titleEN: "Bird song", titleNE: "चराको आवाज", symbol: "🐦", resource: "sfx_birds.m4a", duration: 3.3, credit: "\"Black-capped Chickadee 201947598\" by ngoomie, Wikimedia Commons, CC0"),
         BuiltInSound(id: "boing", titleEN: "Boing", titleNE: "उफ्रेको आवाज", symbol: "🐸", resource: "sfx_boing.m4a", duration: 0.95, credit: "Made for this app"),
         BuiltInSound(id: "bikebell", titleEN: "Bicycle bell", titleNE: "साइकलको घण्टी", symbol: "🚲", resource: "sfx_bikebell.m4a", duration: 1.3, credit: "\"Bicycle-bell-1\" by Soundscape_Leuphana, Wikimedia Commons, CC0"),
+        // Added in 1.6, synthesised by tools/make_sfx.py. Lengths as ffprobe reads them from the files.
+        BuiltInSound(id: "ding", titleEN: "Right answer", titleNE: "सही जवाफ", symbol: "🛎️", resource: "sfx_ding.m4a", duration: 1.22, credit: "Made for this app"),
+        BuiltInSound(id: "harp", titleEN: "Magic harp", titleNE: "जादुको वीणा", symbol: "🪄", resource: "sfx_harp.m4a", duration: 2.22, credit: "Made for this app"),
+        BuiltInSound(id: "rimshot", titleEN: "Ba-dum-tss", titleNE: "ठट्टाको ढोल", symbol: "😜", resource: "sfx_rimshot.m4a", duration: 1.82, credit: "Made for this app"),
+        BuiltInSound(id: "sadhorn", titleEN: "Sad trombone", titleNE: "उदास बाजा", symbol: "😢", resource: "sfx_sadhorn.m4a", duration: 2.62, credit: "Made for this app"),
+        BuiltInSound(id: "fanfare", titleEN: "Trumpet call", titleNE: "तुरहीको धुन", symbol: "🎺", resource: "sfx_fanfare.m4a", duration: 2.02, credit: "Made for this app"),
+        BuiltInSound(id: "heartbeat", titleEN: "Heartbeat", titleNE: "मुटुको ढुकढुकी", symbol: "💓", resource: "sfx_heartbeat.m4a", duration: 2.0, credit: "Made for this app"),
+        BuiltInSound(id: "ticktock", titleEN: "Tick tock", titleNE: "घडीको टिकटिक", symbol: "🕰️", resource: "sfx_ticktock.m4a", duration: 2.0, credit: "Made for this app"),
+        BuiltInSound(id: "slideup", titleEN: "Whistle up", titleNE: "माथि जाने सिट्टी", symbol: "🚀", resource: "sfx_slideup.m4a", duration: 0.87, credit: "Made for this app"),
+        BuiltInSound(id: "slidedown", titleEN: "Whistle down", titleNE: "तल झर्ने सिट्टी", symbol: "🪂", resource: "sfx_slidedown.m4a", duration: 1.12, credit: "Made for this app"),
+        BuiltInSound(id: "levelup", titleEN: "Well done!", titleNE: "स्याबास!", symbol: "🏆", resource: "sfx_levelup.m4a", duration: 1.52, credit: "Made for this app"),
     ]
 }

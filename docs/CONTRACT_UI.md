@@ -327,3 +327,72 @@ Re-read your files for: every string through `T`, every control with its identif
 `self` use before all properties are set in an `init`, `@escaping` on stored closures, `import PhotosUI` /
 `AVFoundation` / `Photos` / `UniformTypeIdentifiers` where needed, every `switch` exhaustive, every view body
 returning one view, bindings with `$`, no unused non-optional results that need `_ =`.
+
+## 1.6
+Version 1.6 makes the picture side richer. Its parts were built against `docs/CONTRACT_16.md`, which holds the
+engine signatures and who wrote what. This section lists what the screens and the walk-through rely on.
+Every identifier from before 1.6 stays, with the same behaviour.
+
+### The new tool
+- `visual` "Effects" / "इफेक्ट", symbol `burst.fill`, in the tool row right after Look (`tool.visual`).
+  `ToolPanelHost` shows `VisualEffectsPanel(vm:)` (`ios/Sources/UI/Panels/Clip/VisualEffectsPanel.swift`) for it.
+  It is a clip tool: it works on the clip under the playhead. A grid in a vertical `ScrollView`, three tiles in a
+  row, each the clip's picture with that effect and its name; a tap puts the effect on the clip and plays that
+  clip from its start, so she sees it move. `effects` stays the fun sounds tool ("Fun sounds" / "रमाइलो आवाज").
+
+### New identifiers
+- Look (`FilterPanel`): the looks are now a grid in a vertical `ScrollView`, three in a row, each tile her own
+  clip's picture in that look. `filter.<FilterKind rawValue>` for every look: `filter.none` first, then the new
+  grades `filter.cinema`, `filter.golden`, `filter.sunset`, `filter.rose`, `filter.pastel`, `filter.forest`,
+  `filter.moonlight`, `filter.film`, `filter.drama`, `filter.dream`, `filter.festive`, `filter.retro`, then the
+  older looks. Under the grid, whenever the clip's look is not `none`: the `StepSlider` "How strong"
+  `filter.strength` (`filter.strength.minus`, `filter.strength.plus`), 0 to 100 percent in steps of 5.
+  `filter.all` ("Use for all clips") copies the look and its strength to every clip.
+- Effects (`VisualEffectsPanel`): `visual.<EffectKind rawValue>` for every effect: `visual.none` first, then
+  `visual.sparkles`, `visual.hearts`, `visual.confetti`, `visual.petals`, `visual.snow`, `visual.bokeh`,
+  `visual.balloons`, `visual.fireworks`, `visual.bubbles`, `visual.butterflies`, `visual.lightLeak`,
+  `visual.glow`, `visual.oldFilm`, `visual.vhs`, `visual.pulse`, `visual.slowZoom`, `visual.comic`,
+  `visual.cinemaBars`. `visual.all` ("Use for all clips") is always under the grid.
+- Green screen (`GreenScreenPanel`), whenever the green screen is on: the two choices `green.mode.color` (a cloth
+  or wall of one colour) and `green.mode.person` (no cloth: the phone finds the person); the `StepSlider` "Clean
+  the edge" `green.edge` (`green.edge.minus`, `green.edge.plus`); a backdrop choice `green.bg.<ChromaBackdropColor
+  rawValue>` for every backdrop: `green.bg.black`, `green.bg.white`, `green.bg.blue` and `green.bg.pink` as
+  before, and new `green.bg.sky`, `green.bg.sunset`, `green.bg.studio`, `green.bg.stage`, `green.bg.garden` and
+  `green.bg.blur` (only in person mode). In person mode `green.auto`, `green.color.*` and `green.strength` are hidden.
+- Music (`MusicPanel`), in the card of the song in use: "Where the song starts" with `music.start.minus` and
+  `music.start.plus` (5 seconds a press) and the place as text `music.start.value`; `music.softStart` (the song
+  comes in softly over 2 seconds, or at once).
+- Fun sounds (`EffectsPanel`): the card of every placed sound, `sfx.item.<index>`, gets four buttons:
+  `sfx.earlier.<index>` and `sfx.later.<index>` (half a second a press), `sfx.quieter.<index>` and
+  `sfx.louder.<index>` (one tenth a press). `sfx.delete.<index>` and the slider `sfx.volume` (all sounds at
+  once) stay.
+- Text (`TextPanel`): for the chosen text a row "How it moves", `text.motion.<OverlayMotion rawValue>` for every
+  way: `text.motion.none`, `text.motion.pop`, `text.motion.rise`, `text.motion.drop`, `text.motion.float`,
+  `text.motion.pulse`, `text.motion.swing`. Sticker panel: the same row for the chosen sticker,
+  `sticker.motion.<OverlayMotion rawValue>`.
+- Blend (`TransitionPanel`): `transition.flash` (a flash of white light) and `transition.zoom` (the picture comes
+  closer).
+- Styles: every style keeps `template.<id>` and `offer.template.<id>`; the new styles are `love`, `memories` and
+  `party` (`template.love`, `template.memories`, `template.party`, and the same with `offer.template.`).
+- Magic (`MagicPanel`): a card "Clear, bright picture" with two choices, `magic.polish.on` ("Yes, make it clear")
+  and `magic.polish.off` ("No, leave it as it is"). They switch `Project.polish`, the polish engine
+  (`PolishRenderer`), which is on for a new video.
+
+### Glossary
+Rule 6 gains one word: Effects इफेक्ट, the moving effects of a clip (the tool `visual`). The fun sounds keep
+their own words, रमाइलो आवाज.
+
+### The walk-through
+`ios/UITests/SmokeUITests.swift` uses the new controls in the place of each tool: Magic switches the clear picture
+off for one picture and on again before "Make it beautiful"; Text chooses `text.motion.pop`; Music moves the start
+of the song and starts it softly; Fun sounds makes the first placed sound louder and later; Look chooses
+`filter.cinema` and makes it less strong; Effects puts falling paper on the clip, then glow, then falling paper on
+every clip, so the video saved at the end carries an effect; Sticker chooses `sticker.motion.float`; Blend tries
+flash and ends on zoom; Green screen cleans the edge, puts the sunset behind, tries the person cut-out and goes
+back to colour. Two rules came with these steps:
+- A control lower down in a panel is brought well into view before it is tapped (`revealWellInPanel`): its
+  middle must be clear of the panel's title and help line and of the soft lower edge and the home bar, or the
+  tap does nothing. In the grids of Look and Effects the plain `revealInPanel` is not enough.
+- Many of the new choices play part of the video so she sees or hears the change, and closing a panel does not
+  stop it. The clip tools work on the clip under the playhead, so the walk puts the playhead back on clip 1
+  (`backToClip`) before Look, Speed and Light, where it always was before 1.6.

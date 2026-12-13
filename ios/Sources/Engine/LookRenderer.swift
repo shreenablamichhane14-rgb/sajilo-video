@@ -8,50 +8,30 @@ enum LookRenderer {
     /// One shared CIContext for the whole engine.
     static let context: CIContext = CIContext(options: [CIContextOption.cacheIntermediates: false])
 
-    /// Filter first, then the four adjustments. Returns an image with the same extent as the input.
+    /// The look first, then the four adjustments. Returns an image with the same extent as the input.
+    /// `strength` 0...1 says how much of the look shows: 1 is the look itself, under 1 it is mixed with
+    /// the untouched picture, and at 0 (or with the look `none`) no look work is done at all. The four
+    /// adjustments come after the mix and are not part of it.
     static func apply(filter: FilterKind, brightness: Double, contrast: Double, saturation: Double, warmth: Double,
-                      to image: CIImage) -> CIImage {
+                      strength: Double = 1, to image: CIImage) -> CIImage {
         let extent = image.extent
+        let hasFrame = !(extent.isInfinite || extent.isEmpty || extent.isNull)
         var result = image
         var changed = false
 
-        switch filter {
-        case .none:
-            break
-        case .vivid:
-            result = result.applyingFilter("CIVibrance", parameters: ["inputAmount": 0.7])
-            result = result.applyingFilter("CIColorControls", parameters: [
-                kCIInputSaturationKey: 1.12,
-                kCIInputBrightnessKey: 0.0,
-                kCIInputContrastKey: 1.08
-            ])
-            changed = true
-        case .bright:
-            result = result.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: 0.4])
-            changed = true
-        case .warm:
-            result = temperature(result, amount: 0.6)
-            changed = true
-        case .cool:
-            result = temperature(result, amount: -0.6)
-            changed = true
-        case .vintage:
-            result = result.applyingFilter("CIPhotoEffectInstant", parameters: [:])
-            changed = true
-        case .sepia:
-            result = result.applyingFilter("CISepiaTone", parameters: [kCIInputIntensityKey: 0.8])
-            changed = true
-        case .mono:
-            result = result.applyingFilter("CIPhotoEffectMono", parameters: [:])
-            changed = true
-        case .noir:
-            result = result.applyingFilter("CIPhotoEffectNoir", parameters: [:])
-            changed = true
-        case .fade:
-            result = result.applyingFilter("CIPhotoEffectFade", parameters: [:])
-            changed = true
-        case .chrome:
-            result = result.applyingFilter("CIPhotoEffectChrome", parameters: [:])
+        let amount = share(of: strength)
+        if filter != FilterKind.none && amount > 0 {
+            let looked = look(filter, on: image)
+            if amount < 1 {
+                // Part of the look: a plain mix of the untouched picture and the picture with the look.
+                let target = hasFrame ? looked.cropped(to: extent) : looked
+                result = image.applyingFilter("CIDissolveTransition", parameters: [
+                    "inputTargetImage": target,
+                    "inputTime": amount
+                ])
+            } else {
+                result = looked
+            }
             changed = true
         }
 
@@ -74,15 +54,74 @@ enum LookRenderer {
         }
 
         if !changed { return image }
-        if extent.isInfinite || extent.isEmpty || extent.isNull { return result }
+        if !hasFrame { return result }
         return result.cropped(to: extent)
     }
 
     /// Convenience: the clip's own values.
     static func apply(clip: Clip, to image: CIImage) -> CIImage {
-        if clip.filter == .none && !clip.hasAdjustments { return image }
+        if clip.filter == FilterKind.none && !clip.hasAdjustments { return image }
         return apply(filter: clip.filter, brightness: clip.brightness, contrast: clip.contrast,
-                     saturation: clip.saturation, warmth: clip.warmth, to: image)
+                     saturation: clip.saturation, warmth: clip.warmth, strength: clip.filterStrength, to: image)
+    }
+
+    // MARK: - The looks
+
+    /// The picture in one look at full strength, every pixel with its own alpha.
+    ///
+    /// A look changes colours only. It is worked out on the colours of the picture as if the picture
+    /// were opaque, and then every pixel gets its own alpha back (source-in with the untouched
+    /// picture). So a see-through picture (a green-screen clip after its cut-out) stays exactly as
+    /// see-through as it was, whatever a filter or a colour table would do with alpha, and an opaque
+    /// picture (every other clip) comes out exactly as the plain filter gives it: dividing by an alpha
+    /// of 1 and multiplying by it again changes nothing.
+    private static func look(_ filter: FilterKind, on image: CIImage) -> CIImage {
+        if filter == FilterKind.none { return image }
+        let extent = image.extent
+        if extent.isInfinite || extent.isEmpty || extent.isNull {
+            return colours(filter, on: image)
+        }
+        let solid = image.unpremultiplyingAlpha().settingAlphaOne(in: extent)
+        let looked = colours(filter, on: solid)
+        return looked.applyingFilter("CISourceInCompositing", parameters: [
+            kCIInputBackgroundImageKey: image
+        ])
+    }
+
+    /// The colours of one look at full strength. The eleven looks of the first versions are stock
+    /// Core Image filters, the twelve grades of 1.6 are worked out in `LookGrades`.
+    private static func colours(_ filter: FilterKind, on image: CIImage) -> CIImage {
+        switch filter {
+        case .none:
+            return image
+        case .vivid:
+            let vibrant = image.applyingFilter("CIVibrance", parameters: ["inputAmount": 0.7])
+            return vibrant.applyingFilter("CIColorControls", parameters: [
+                kCIInputSaturationKey: 1.12,
+                kCIInputBrightnessKey: 0.0,
+                kCIInputContrastKey: 1.08
+            ])
+        case .bright:
+            return image.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: 0.4])
+        case .warm:
+            return temperature(image, amount: 0.6)
+        case .cool:
+            return temperature(image, amount: -0.6)
+        case .vintage:
+            return image.applyingFilter("CIPhotoEffectInstant", parameters: [:])
+        case .sepia:
+            return image.applyingFilter("CISepiaTone", parameters: [kCIInputIntensityKey: 0.8])
+        case .mono:
+            return image.applyingFilter("CIPhotoEffectMono", parameters: [:])
+        case .noir:
+            return image.applyingFilter("CIPhotoEffectNoir", parameters: [:])
+        case .fade:
+            return image.applyingFilter("CIPhotoEffectFade", parameters: [:])
+        case .chrome:
+            return image.applyingFilter("CIPhotoEffectChrome", parameters: [:])
+        case .cinema, .golden, .sunset, .rose, .pastel, .forest, .moonlight, .film, .drama, .dream, .festive, .retro:
+            return LookGrades.apply(filter, to: image)
+        }
     }
 
     // MARK: - Helpers
@@ -90,6 +129,12 @@ enum LookRenderer {
     private static func unit(_ value: Double) -> Double {
         guard value.isFinite else { return 0 }
         return min(max(value, -1), 1)
+    }
+
+    /// How much of a look shows, 0...1. A value that is not a number counts as the whole look.
+    private static func share(of strength: Double) -> Double {
+        guard strength.isFinite else { return 1 }
+        return min(max(strength, 0), 1)
     }
 
     /// amount 1 = clearly warmer, -1 = clearly cooler. The shift is made in mired so both directions feel alike.

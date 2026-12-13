@@ -128,8 +128,11 @@ ls -l sample_photo*.jpg
 # fun sounds
 # Short sounds the user can drop on the video: ios/Sources/Resources/sfx_<id>.m4a, AAC-LC 96 kbps 44.1 kHz mono,
 # leading silence cut, short fade out, peak about -2 dBFS. Catalogue: ios/Sources/Core/BuiltInSoundCatalog.swift.
-# Seven are synthesised (tools/make_sfx.py, numpy). Seven are CC0 recordings from Wikimedia Commons, licence read
-# from each file's own page on 2026-12-11 (see CREDITS.md). Downloads are untrusted: ffmpeg / ffprobe only.
+# Seventeen are synthesised (tools/make_sfx.py, numpy): whoosh, pop, tada, sparkle, bell, kiss, boing, and since 1.6
+# ding, harp, rimshot, sadhorn, fanfare, heartbeat, ticktock, slideup, slidedown, levelup. Those ten keep 23 ms of
+# silence in front on purpose (one AAC frame: the encoder codes a sound that starts at the first sample badly).
+# Seven are CC0 recordings from Wikimedia Commons, licence read from each file's own page on 2026-12-11 (see
+# CREDITS.md). Downloads are untrusted: ffmpeg / ffprobe only.
 SFX_DL="$WORK/dl_sfx"; SFX_W="$WORK/sfx"
 mkdir -p "$SFX_DL" "$SFX_W/syn"
 python "$ROOT/tools/make_sfx.py" "$SFX_W/syn"

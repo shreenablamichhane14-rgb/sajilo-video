@@ -36,7 +36,7 @@ Credit lines in the form the author asks for:
 
 ## Fun sounds
 
-Fourteen short sounds, `ios/Sources/Resources/sfx_<id>.m4a` (made by `tools/make_media.sh`, section "fun sounds").
+Twenty-four short sounds, `ios/Sources/Resources/sfx_<id>.m4a` (made by `tools/make_media.sh`, section "fun sounds").
 
 Seven are recordings from Wikimedia Commons that their authors released under CC0 1.0 (public domain
 dedication, https://creativecommons.org/publicdomain/zero/1.0/). The licence was read from each file's own
@@ -52,7 +52,8 @@ page on 2026-12-11. Changes made: cut to length, leading silence removed, short 
 | `sfx_gong.m4a` | Big gong | Gong or bell vibrant (short).ogg | PDSounds (http://www.pdsounds.org/sounds/gong_or_bell_vibrant) | https://commons.wikimedia.org/wiki/File:Gong_or_bell_vibrant_(short).ogg | CC0 |
 | `sfx_bikebell.m4a` | Bicycle bell | Bicycle-bell-1.wav | Soundscape_Leuphana | https://commons.wikimedia.org/wiki/File:Bicycle-bell-1.wav | CC0 |
 
-Seven were made for this app with Python and numpy (`tools/make_sfx.py`). No third-party material.
+Seventeen were made for this app with Python and numpy (`tools/make_sfx.py`), the last ten in version 1.6.
+No third-party material.
 
 | File | Name in the app | Author | Source | Licence |
 |------|-----------------|--------|--------|---------|
@@ -63,6 +64,16 @@ Seven were made for this app with Python and numpy (`tools/make_sfx.py`). No thi
 | `sfx_bell.m4a` | Temple bell | Made for this app | `tools/make_sfx.py` | none needed |
 | `sfx_kiss.m4a` | Kiss | Made for this app | `tools/make_sfx.py` | none needed |
 | `sfx_boing.m4a` | Boing | Made for this app | `tools/make_sfx.py` | none needed |
+| `sfx_ding.m4a` | Right answer | Made for this app | `tools/make_sfx.py` | none needed |
+| `sfx_harp.m4a` | Magic harp | Made for this app | `tools/make_sfx.py` | none needed |
+| `sfx_rimshot.m4a` | Ba-dum-tss | Made for this app | `tools/make_sfx.py` | none needed |
+| `sfx_sadhorn.m4a` | Sad trombone | Made for this app | `tools/make_sfx.py` | none needed |
+| `sfx_fanfare.m4a` | Trumpet call | Made for this app | `tools/make_sfx.py` | none needed |
+| `sfx_heartbeat.m4a` | Heartbeat | Made for this app | `tools/make_sfx.py` | none needed |
+| `sfx_ticktock.m4a` | Tick tock | Made for this app | `tools/make_sfx.py` | none needed |
+| `sfx_slideup.m4a` | Whistle up | Made for this app | `tools/make_sfx.py` | none needed |
+| `sfx_slidedown.m4a` | Whistle down | Made for this app | `tools/make_sfx.py` | none needed |
+| `sfx_levelup.m4a` | Well done! | Made for this app | `tools/make_sfx.py` | none needed |
 
 `sample_green.mp4` (green screen test clip) was made for this app with ffmpeg. No third-party material.
 

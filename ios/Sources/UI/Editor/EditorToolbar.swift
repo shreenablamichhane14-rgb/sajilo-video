@@ -15,8 +15,8 @@ struct EditorToolbar: View {
     }
 
     private static let order: [EditorTool] = [
-        .magic, .template, .trim, .split, .text, .music, .effects, .filter, .speed, .volume, .sticker, .adjust,
-        .rotate, .format, .transition, .greenScreen, .voice, .arrange
+        .magic, .template, .trim, .split, .text, .music, .effects, .filter, .visual, .speed, .volume, .sticker,
+        .adjust, .rotate, .format, .transition, .greenScreen, .voice, .arrange
     ]
     private static let step: Int = 3
     private static let deleteID: String = "tool.delete"
@@ -52,6 +52,7 @@ struct EditorToolbar: View {
         case .greenScreen: return T("Green screen", "हरियो पर्दा")
         case .voice: return T("My voice", "मेरो आवाज")
         case .arrange: return T("Order", "अघि पछि")
+        case .visual: return T("Effects", "इफेक्ट")
         }
     }
 
@@ -75,6 +76,7 @@ struct EditorToolbar: View {
         case .greenScreen: return "person.crop.rectangle.fill"
         case .voice: return "mic.fill"
         case .arrange: return "arrow.left.arrow.right"
+        case .visual: return "burst.fill"
         }
     }
 

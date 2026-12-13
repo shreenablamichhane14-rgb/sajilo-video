@@ -151,6 +151,10 @@ struct RenderLayer {
     var backdrop: RenderBackdrop? = nil
     /// Photos only: which photo of the video this is, counted from 0. Every second one zooms the other way.
     var photoIndex: Int = 0
+    /// The polish engine: what this clip needs to look its best, measured once for its file
+    /// (`PolishAnalyser`). nil = the project's polish is off. A clip that could not be measured
+    /// carries `PolishTuning.plain`: its colours stay, it is only finished.
+    var polish: PolishTuning? = nil
 
     /// Pure affine maths from a track's preferredTransform (defined in a y-down space) to Core Image (y-up).
     static func upright(naturalSize: CGSize, preferredTransform: CGAffineTransform) -> (transform: CGAffineTransform, size: CGSize) {
@@ -360,6 +364,24 @@ final class FrameCompositor: NSObject, AVVideoCompositing {
                 let leaving = outgoing.transformed(by: CGAffineTransform(translationX: -shift, y: 0))
                 let arriving = incoming.transformed(by: CGAffineTransform(translationX: canvasRect.width - shift, y: 0))
                 picture = arriving.composited(over: leaving).cropped(to: canvasRect).composited(over: black)
+            case .flash:
+                // A flash of white light, like a camera: the outgoing picture burns out into white and
+                // the incoming one comes out of the light.
+                let white = CIImage(color: whiteColor).cropped(to: canvasRect)
+                if progress < 0.5 {
+                    let rising = progress * 2
+                    picture = faded(white, alpha: rising * rising).composited(over: outgoing)
+                } else {
+                    let falling = (1 - progress) * 2
+                    picture = faded(white, alpha: falling * falling).composited(over: incoming)
+                }
+            case .zoom:
+                // The outgoing picture comes closer and melts away while the incoming one, a little
+                // closer at first, settles into its place.
+                let eased = progress * progress * (3 - 2 * progress)
+                let leaving = zoomed(outgoing, scale: 1 + 0.6 * eased, canvasRect: canvasRect)
+                let arriving = zoomed(incoming, scale: 1.25 - 0.25 * eased, canvasRect: canvasRect)
+                picture = faded(leaving, alpha: 1 - eased).composited(over: arriving)
             }
         } else if let only = layers.first {
             picture = canvasImage(only, instruction: instruction, time: time, sourceFrame: sourceFrame)
@@ -377,19 +399,40 @@ final class FrameCompositor: NSObject, AVVideoCompositing {
             picture = faded(black, alpha: 0.32 * veil).composited(over: picture)
         }
 
-        // Overlays last, over everything, including during transitions.
+        // Overlays last, over everything, including during transitions. A text or sticker that moves
+        // (`TextOverlay.motion`) is drawn where it stands at this moment.
         for overlay in instruction.overlays {
             let alpha = overlay.opacity(at: time)
             if alpha <= 0.003 { continue }
-            picture = faded(overlay.image, alpha: alpha).composited(over: picture)
+            picture = faded(overlay.placed(at: time), alpha: alpha).composited(over: picture)
         }
 
         return picture.cropped(to: canvasRect).composited(over: black)
     }
 
-    /// One clip drawn onto the whole canvas: opaque, exactly the canvas rectangle.
+    /// One clip drawn onto the whole canvas, with its moving effect over it: opaque, exactly the canvas
+    /// rectangle. The effect lies over the clip's whole canvas (the picture and what is behind it), so in
+    /// a transition each clip brings its own effect and the two are blended like the pictures.
     private static func canvasImage(_ layer: RenderLayer, instruction: RenderInstruction, time: Double,
                                     sourceFrame: (CMPersistentTrackID) -> CVPixelBuffer?) -> CIImage {
+        let plain = plainCanvasImage(layer, instruction: instruction, time: time, sourceFrame: sourceFrame)
+        if layer.kind == .placeholder { return plain }
+        let canvasRect = CGRect(origin: .zero, size: instruction.canvas)
+        guard canvasRect.width >= 1, canvasRect.height >= 1 else { return plain }
+        let effect = layer.clip.effect
+        if effect == EffectKind.none { return plain }
+        let made = EffectRenderer.apply(effect, to: plain, canvasRect: canvasRect, time: time,
+                                        clipStart: layer.start, clipDuration: layer.duration)
+        // Whatever the effect did, the compositor gets an opaque picture of exactly the canvas.
+        return made.cropped(to: canvasRect).composited(over: plain)
+    }
+
+    /// One clip drawn onto the whole canvas, without its effect: opaque, exactly the canvas rectangle.
+    /// The polish engine (`layer.polish`) works in two places here: the correction of what the camera got
+    /// wrong before the look, and the finishing (a little sharper, a dark clip a little cleaner) on the
+    /// picture at its final size. So the effect that is laid over this picture is never sharpened.
+    private static func plainCanvasImage(_ layer: RenderLayer, instruction: RenderInstruction, time: Double,
+                                         sourceFrame: (CMPersistentTrackID) -> CVPixelBuffer?) -> CIImage {
         let canvasRect = CGRect(origin: .zero, size: instruction.canvas)
         let flat = flatBackground(instruction.background, canvasRect: canvasRect)
         guard canvasRect.width >= 1, canvasRect.height >= 1 else { return flat }
@@ -430,10 +473,25 @@ final class FrameCompositor: NSObject, AVVideoCompositing {
         }
         image = atOrigin(image)
 
-        // 3. The green screen first (the key colour becomes see-through), then the look, so that a
-        // black-and-white or old-photo look cannot hide the colour from the key.
+        // 3. The green screen first (the key colour, or everything but the people, becomes see-through),
+        // then the look, so that a black-and-white or old-photo look cannot hide the colour from the key.
         if let key = chroma {
-            image = ChromaKeyRenderer.removeColor(from: image, hue: key.hue, strength: key.strength)
+            if key.backdropColor == ChromaBackdropColor.blur && layer.backdrop == nil {
+                // "My own room, blurred": the backdrop is this clip's own picture before the cut, with
+                // the same correction and the same look as the person who stands in front of it.
+                var room = image
+                if let tuning = layer.polish {
+                    room = PolishRenderer.correct(room, tuning: tuning)
+                }
+                room = LookRenderer.apply(clip: layer.clip, to: room)
+                backdrop = blurredBackground(from: room, canvasRect: canvasRect).composited(over: flat)
+            }
+            image = ChromaKeyRenderer.cutOut(image, key: key)
+        }
+        // The polish engine corrects what the camera got wrong (dark, hazy, dull) before the look, the
+        // way a picture is first set right and then given its style.
+        if let tuning = layer.polish {
+            image = PolishRenderer.correct(image, tuning: tuning)
         }
         image = LookRenderer.apply(clip: layer.clip, to: image)
 
@@ -466,14 +524,25 @@ final class FrameCompositor: NSObject, AVVideoCompositing {
         let placedH = height * scale
         let offsetX = (canvasW - placedW) / 2
         let offsetY = (canvasH - placedH) / 2
-        let placed = image
+        var placed = image
             .transformed(by: CGAffineTransform(scaleX: scale, y: scale)
                 .concatenating(CGAffineTransform(translationX: offsetX, y: offsetY)))
             .cropped(to: canvasRect)
 
-        // 5. Green screen: always over the clip's own backdrop, never the project background.
+        // 5. Green screen: always over the clip's own backdrop, never the project background. The two
+        // together fill the canvas, so the polish engine finishes them as one picture.
         if let ownBackdrop = backdrop {
-            return placed.composited(over: ownBackdrop)
+            let whole = placed.composited(over: ownBackdrop)
+            if let tuning = layer.polish {
+                return PolishRenderer.finish(whole, canvasRect: canvasRect, tuning: tuning)
+            }
+            return whole
+        }
+
+        // The polish engine finishes the picture alone, at the size it is shown and before anything is
+        // put behind it: sharpened together with black edges, its border would get a bright hairline.
+        if let tuning = layer.polish {
+            placed = PolishRenderer.finish(placed, canvasRect: canvasRect, tuning: tuning)
         }
 
         // 6. The background, only when the picture leaves part of the canvas free.
@@ -497,26 +566,16 @@ final class FrameCompositor: NSObject, AVVideoCompositing {
 
     // MARK: - Green screen backdrop
 
-    /// The plain colours a green-screen clip can stand in front of (sRGB).
-    private static func backdropColor(_ color: ChromaBackdropColor) -> CIColor {
-        switch color {
-        case .black:
-            return blackColor
-        case .white:
-            return whiteColor
-        case .blue:
-            return CIColor(red: 0.16, green: 0.45, blue: 0.9)
-        case .pink:
-            return CIColor(red: 1.0, green: 0.6, blue: 0.75)
-        }
-    }
-
     /// The backdrop of a green-screen clip: opaque, exactly the canvas rectangle. Its video frame or its
-    /// photo scaled to cover the canvas, centred. The plain colour when there is no picture, when its file
-    /// is missing or when the video has no frame right now.
+    /// photo scaled to cover the canvas, centred. The plain colour or ready-made picture
+    /// (`ChromaBackdropArt`) when there is no picture, when its file is missing or when the video has no
+    /// frame right now.
     private static func backdropImage(_ backdrop: RenderBackdrop?, color: ChromaBackdropColor, canvasRect: CGRect,
                                       sourceFrame: (CMPersistentTrackID) -> CVPixelBuffer?) -> CIImage {
-        let plain = CIImage(color: backdropColor(color)).cropped(to: canvasRect)
+        let black = CIImage(color: blackColor).cropped(to: canvasRect)
+        let plain = ChromaBackdropArt.image(for: color, canvasRect: canvasRect)
+            .cropped(to: canvasRect)
+            .composited(over: black)
         guard let known = backdrop else { return plain }
 
         var found: CIImage?
@@ -595,6 +654,18 @@ final class FrameCompositor: NSObject, AVVideoCompositing {
         default:
             return image
         }
+    }
+
+    /// The picture enlarged about the middle of the canvas and cut back to the canvas. `scale` is 1 or more.
+    private static func zoomed(_ image: CIImage, scale: Double, canvasRect: CGRect) -> CIImage {
+        let factor = CGFloat(max(scale, 1))
+        if factor <= 1.0005 { return image }
+        let midX = canvasRect.midX
+        let midY = canvasRect.midY
+        let transform = CGAffineTransform(translationX: -midX, y: -midY)
+            .concatenating(CGAffineTransform(scaleX: factor, y: factor))
+            .concatenating(CGAffineTransform(translationX: midX, y: midY))
+        return image.transformed(by: transform).cropped(to: canvasRect)
     }
 
     /// The picture with its opacity multiplied by `alpha`.

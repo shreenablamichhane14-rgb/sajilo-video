@@ -52,11 +52,18 @@ final class TemplateTests: XCTestCase {
                        file: file, line: line)
     }
 
+    /// A moving effect that no style uses: one she can only have chosen herself.
+    private func herOwnEffect(file: StaticString = #filePath, line: UInt = #line) throws -> EffectKind {
+        let used: Set<EffectKind> = Set(TemplateLibrary.all.map { $0.effect })
+        let found: EffectKind? = EffectKind.allCases.first(where: { $0 != EffectKind.none && !used.contains($0) })
+        return try XCTUnwrap(found, "This test needs an effect that no style uses", file: file, line: line)
+    }
+
     // MARK: - The library
 
     func testEveryStyleUsesTunesAndSoundsThatExist() {
         let all = TemplateLibrary.all
-        XCTAssertGreaterThanOrEqual(all.count, 8)
+        XCTAssertGreaterThanOrEqual(all.count, 12)
         XCTAssertEqual(Set(all.map { $0.id }).count, all.count, "Style ids must be unique")
 
         for template in all {
@@ -85,6 +92,76 @@ final class TemplateTests: XCTestCase {
         XCTAssertNil(TemplateLibrary.template(id: "no-such-style"))
         // The smoke test taps this one, in the start question and in the styles panel.
         XCTAssertNotNil(TemplateLibrary.template(id: "birthday"))
+        // "Simple" is the last tile.
+        XCTAssertEqual(all.last?.id, "simple")
+    }
+
+    func testTheThreeNewStylesAreInTheLibrary() throws {
+        let ids: [String] = TemplateLibrary.all.map { $0.id }
+        XCTAssertEqual(Set(ids).count, ids.count, "Style ids must be unique")
+        for id in ["love", "memories", "party"] {
+            let template = try style(id)
+            // Everything a style has.
+            let tune = try XCTUnwrap(template.tuneID, "\(id): a tune")
+            XCTAssertNotNil(BuiltInMusic.tune(id: tune), "\(id): the tune \(tune) does not exist")
+            let sound = try XCTUnwrap(template.openingSoundID, "\(id): an opening sound")
+            XCTAssertNotNil(BuiltInSounds.sound(id: sound), "\(id): the sound \(sound) does not exist")
+            XCTAssertNotNil(template.openingEN, id)
+            XCTAssertNotNil(template.openingNE, id)
+            XCTAssertNotNil(template.closingEN, id)
+            XCTAssertNotNil(template.closingNE, id)
+            XCTAssertEqual(template.stickers.count, 2, id)
+            XCTAssertNotEqual(template.effect, EffectKind.none, id)
+            XCTAssertNotEqual(template.wordsMotion, OverlayMotion.none, id)
+            XCTAssertNotEqual(template.stickerMotion, OverlayMotion.none, id)
+        }
+
+        // Each has the character it was made for.
+        let love = try style("love")
+        XCTAssertEqual(love.effect, EffectKind.hearts)
+        XCTAssertEqual(love.filter, FilterKind.rose)
+        let memories = try style("memories")
+        XCTAssertEqual(memories.effect, EffectKind.oldFilm)
+        XCTAssertTrue(memories.filter == FilterKind.retro || memories.filter == FilterKind.film,
+                      "Memories has the look of an old print")
+        XCTAssertEqual(memories.transition, TransitionStyle.dissolve, "Memories fades softly")
+        let party = try style("party")
+        XCTAssertTrue(party.effect == EffectKind.confetti || party.effect == EffectKind.pulse)
+        XCTAssertEqual(party.filter, FilterKind.festive)
+        XCTAssertEqual(party.transition, TransitionStyle.flash)
+    }
+
+    /// Every style but "Simple" changes the whole video at a glance: a colour grade of 1.6, a moving
+    /// effect of its own, a blend, words that move in and stickers that keep moving. "Simple" stays plain.
+    func testEveryStyleButSimpleHasALookAnEffectAndMotions() throws {
+        let grades: Set<FilterKind> = [FilterKind.cinema, FilterKind.golden, FilterKind.sunset, FilterKind.rose,
+                                       FilterKind.pastel, FilterKind.forest, FilterKind.moonlight, FilterKind.film,
+                                       FilterKind.drama, FilterKind.dream, FilterKind.festive, FilterKind.retro]
+        let comingIn: Set<OverlayMotion> = [OverlayMotion.pop, OverlayMotion.rise, OverlayMotion.drop]
+        let moving: Set<OverlayMotion> = [OverlayMotion.float, OverlayMotion.pulse, OverlayMotion.swing]
+        var effects: [EffectKind] = []
+        for template in TemplateLibrary.all where template.id != "simple" {
+            XCTAssertNotEqual(template.filter, FilterKind.none, "\(template.id): a style needs a look")
+            XCTAssertTrue(grades.contains(template.filter), "\(template.id): one of the colour grades of 1.6")
+            XCTAssertNotEqual(template.effect, EffectKind.none, "\(template.id): a style needs a moving effect")
+            XCTAssertNotEqual(template.transition, TransitionStyle.none, "\(template.id): a style needs a blend")
+            XCTAssertTrue(comingIn.contains(template.wordsMotion), "\(template.id): the words pop, rise or drop in")
+            XCTAssertTrue(moving.contains(template.stickerMotion), "\(template.id): the stickers float, pulse or swing")
+            effects.append(template.effect)
+        }
+        XCTAssertEqual(Set(effects).count, effects.count, "No two styles share a moving effect")
+
+        let simple = try style("simple")
+        XCTAssertEqual(simple.effect, EffectKind.none)
+        XCTAssertEqual(simple.wordsMotion, OverlayMotion.none)
+        XCTAssertEqual(simple.stickerMotion, OverlayMotion.none)
+        XCTAssertEqual(simple.filter, VideoTemplate.plainLook)
+
+        // The two blends of 1.6 are used, and nothing falls over the food.
+        XCTAssertTrue(TemplateLibrary.all.contains(where: { $0.transition == TransitionStyle.flash }))
+        XCTAssertTrue(TemplateLibrary.all.contains(where: { $0.transition == TransitionStyle.zoom }))
+        let food = try style("food")
+        XCTAssertFalse(food.effect.hasParticles, "Nothing falls over the food")
     }
 
     // MARK: - Putting a style on
@@ -99,6 +176,7 @@ final class TemplateTests: XCTestCase {
             XCTAssertEqual(project.templateID, template.id)
             XCTAssertEqual(project.transition, template.transition, template.id)
             XCTAssertTrue(project.clips.allSatisfy { $0.filter == template.filter }, template.id)
+            XCTAssertTrue(project.clips.allSatisfy { $0.effect == template.effect }, template.id)
             XCTAssertEqual(project.music?.builtInID, template.tuneID, template.id)
             XCTAssertEqual(project.clips[2].photoDuration, template.photoSeconds, accuracy: 0.0001, template.id)
             XCTAssertTrue(project.overlays.allSatisfy { $0.fromTemplate }, template.id)
@@ -120,11 +198,13 @@ final class TemplateTests: XCTestCase {
                 XCTAssertEqual(opening.start, 0, accuracy: 0.0001, template.id)
                 XCTAssertEqual(opening.duration ?? -1, VideoTemplate.openingSeconds, accuracy: 0.0001, template.id)
                 XCTAssertEqual(opening.style, template.openingStyle, template.id)
+                XCTAssertEqual(opening.motion, template.wordsMotion, template.id)
                 XCTAssertFalse(opening.text.isEmpty, template.id)
             }
             if hasClosing, let closing = words.last {
                 XCTAssertEqual(closing.start, total - VideoTemplate.closingSeconds, accuracy: 0.001, template.id)
                 XCTAssertEqual(closing.end(total: total), total, accuracy: 0.001, template.id)
+                XCTAssertEqual(closing.motion, template.wordsMotion, template.id)
                 XCTAssertFalse(closing.text.isEmpty, template.id)
             }
             for sticker in stickers {
@@ -132,6 +212,7 @@ final class TemplateTests: XCTestCase {
                 XCTAssertNil(sticker.duration, "\(template.id): a sticker stays for the whole video")
                 XCTAssertTrue(sticker.x > 0 && sticker.x < 1, template.id)
                 XCTAssertTrue(sticker.y > 0 && sticker.y < 0.3, "\(template.id): stickers sit near the top")
+                XCTAssertEqual(sticker.motion, template.stickerMotion, template.id)
             }
             if stickers.count == 2 {
                 XCTAssertLessThan(stickers[0].x, 0.5, "\(template.id): the first sticker is on the left")
@@ -144,17 +225,25 @@ final class TemplateTests: XCTestCase {
         }
     }
 
-    func testApplyingTwiceChangesNothingMore() {
+    func testApplyingTwiceChangesNothingMore() throws {
+        let hers: EffectKind = try herOwnEffect()
         for template in TemplateLibrary.all {
             var once = sampleProject()
             once.overlays = [TextOverlay(text: "Mine")]
             once.soundEffects = [SoundEffect(soundID: "applause", start: 2)]
+            // A mixed video: one clip carries a moving effect of her own, the others are free.
+            once.clips[1].effect = hers
             template.apply(to: &once)
+            XCTAssertEqual(once.clips.map { $0.effect }, [template.effect, hers, template.effect], template.id)
 
             var twice = once
             template.apply(to: &twice)
             XCTAssertEqual(twice.overlays.count, once.overlays.count, template.id)
             XCTAssertEqual(twice.soundEffects.count, once.soundEffects.count, template.id)
+            XCTAssertEqual(twice.clips.map { $0.effect }, once.clips.map { $0.effect }, template.id)
+            XCTAssertEqual(twice.clips.map { $0.filter }, once.clips.map { $0.filter }, template.id)
+            XCTAssertEqual(twice.overlays.map { $0.motion }, once.overlays.map { $0.motion }, template.id)
+            XCTAssertEqual(twice.overlays.map { $0.id }, once.overlays.map { $0.id }, template.id)
             XCTAssertEqual(twice, once, "\(template.id): the same style a second time must change nothing at all")
 
             // Also with her own text added after the style: its place in the list stays.
@@ -187,6 +276,8 @@ final class TemplateTests: XCTestCase {
         XCTAssertEqual(changed.overlays.map { $0.start }, alone.overlays.map { $0.start })
         XCTAssertEqual(changed.soundEffects.map { $0.soundID }, alone.soundEffects.map { $0.soundID })
         XCTAssertEqual(changed.clips.map { $0.filter }, alone.clips.map { $0.filter })
+        XCTAssertEqual(changed.clips.map { $0.effect }, alone.clips.map { $0.effect })
+        XCTAssertEqual(changed.overlays.map { $0.motion }, alone.overlays.map { $0.motion })
         XCTAssertEqual(changed.clips.map { $0.photoDuration }, alone.clips.map { $0.photoDuration })
         XCTAssertEqual(changed.transition, alone.transition)
         XCTAssertEqual(changed.music?.builtInID, second.tuneID)
@@ -213,9 +304,11 @@ final class TemplateTests: XCTestCase {
             if let opening = project.overlays.first {
                 XCTAssertEqual(opening.start, 0, accuracy: 0.0001, template.id)
                 XCTAssertTrue(opening.fromTemplate, template.id)
+                XCTAssertEqual(opening.motion, template.wordsMotion, template.id)
             }
-            // The look, the blend and the tune come all the same.
+            // The look, the moving effect, the blend and the tune come all the same.
             XCTAssertEqual(project.clips[0].filter, template.filter, template.id)
+            XCTAssertEqual(project.clips[0].effect, template.effect, template.id)
             XCTAssertEqual(project.transition, template.transition, template.id)
             XCTAssertEqual(project.music?.builtInID, template.tuneID, template.id)
         }
@@ -241,6 +334,9 @@ final class TemplateTests: XCTestCase {
         XCTAssertEqual(words.map { $0.text }, ["Only English"])
         XCTAssertEqual(stickers.map { $0.text }, ["a", "b"])
         XCTAssertTrue(project.clips.allSatisfy { $0.filter == FilterKind.none })
+        // A style made without an effect and without motions: nothing moves.
+        XCTAssertTrue(project.clips.allSatisfy { $0.effect == EffectKind.none })
+        XCTAssertTrue(project.overlays.allSatisfy { $0.motion == OverlayMotion.none })
         XCTAssertEqual(project.transition, TransitionStyle.none)
 
         // A style the app does not know can still be taken off.
@@ -383,6 +479,138 @@ final class TemplateTests: XCTestCase {
 
             VideoTemplate.removeTemplate(from: &project)
             assertSameClips(project, before, template.id + " taken off")
+        }
+    }
+
+    // MARK: - The moving effect
+
+    func testTheEffectGoesOnlyOntoFreeClips() throws {
+        let template = try style("birthday")
+        let hers: EffectKind = try herOwnEffect()
+        XCTAssertNotEqual(template.effect, EffectKind.none, "This test needs a style with a moving effect")
+
+        var project = sampleProject()
+        project.clips[0].effect = hers
+        template.apply(to: &project)
+        XCTAssertEqual(project.clips[0].effect, hers, "An effect she chose herself is never touched")
+        XCTAssertEqual(project.clips[1].effect, template.effect)
+        XCTAssertEqual(project.clips[2].effect, template.effect)
+
+        // A clip added later has no effect yet: the same style once more dresses it as well and leaves
+        // the other clips as they are.
+        project.clips.append(photo("d.jpg"))
+        template.apply(to: &project)
+        XCTAssertEqual(project.clips.map { $0.effect }, [hers, template.effect, template.effect, template.effect])
+    }
+
+    func testHerOwnEffectSurvivesAStyleAChangeOfStyleAndTakingItOff() throws {
+        let first = try style("birthday")
+        let second = try style("festival")
+        let hers: EffectKind = try herOwnEffect()
+        XCTAssertNotEqual(first.effect, second.effect, "This test needs two styles with different effects")
+        XCTAssertNotEqual(first.effect, EffectKind.none)
+        XCTAssertNotEqual(second.effect, EffectKind.none)
+
+        var project = sampleProject()
+        project.clips[2].effect = hers
+
+        first.apply(to: &project)
+        XCTAssertEqual(project.clips.map { $0.effect }, [first.effect, first.effect, hers])
+
+        second.apply(to: &project)
+        XCTAssertEqual(project.clips.map { $0.effect }, [second.effect, second.effect, hers])
+
+        // She gives one clip an effect herself while the style is in use: from then on it is hers.
+        project.clips[0].effect = hers
+        first.apply(to: &project)
+        XCTAssertEqual(project.clips.map { $0.effect }, [hers, first.effect, hers])
+
+        VideoTemplate.removeTemplate(from: &project)
+        XCTAssertEqual(project.clips.map { $0.effect }, [hers, EffectKind.none, hers])
+    }
+
+    func testAChangeOfStyleReplacesTheEarlierEffect() throws {
+        let first = try style("birthday")
+        let second = try style("love")
+        let plain = try style("simple")
+        XCTAssertNotEqual(first.effect, second.effect, "This test needs two styles with different effects")
+        XCTAssertNotEqual(first.effect, EffectKind.none)
+        XCTAssertNotEqual(second.effect, EffectKind.none)
+        XCTAssertEqual(plain.effect, EffectKind.none)
+
+        var project = sampleProject()
+        first.apply(to: &project)
+        second.apply(to: &project)
+        XCTAssertTrue(project.clips.allSatisfy { $0.effect == second.effect })
+        XCTAssertFalse(project.clips.contains(where: { $0.effect == first.effect }),
+                       "Nothing of the effect of the first style is left")
+
+        // Exactly what the second style alone gives.
+        var alone = sampleProject()
+        second.apply(to: &alone)
+        XCTAssertEqual(project.clips.map { $0.effect }, alone.clips.map { $0.effect })
+
+        // "Simple" has no moving effect: it takes the earlier one away.
+        plain.apply(to: &project)
+        XCTAssertTrue(project.clips.allSatisfy { $0.effect == EffectKind.none })
+
+        // The next style finds the clips free again.
+        first.apply(to: &project)
+        XCTAssertTrue(project.clips.allSatisfy { $0.effect == first.effect })
+    }
+
+    func testTakingAStyleOffTakesItsEffectAway() {
+        var tested: Int = 0
+        for template in TemplateLibrary.all where template.effect != EffectKind.none {
+            var project = sampleProject()
+            template.apply(to: &project)
+            XCTAssertTrue(project.clips.allSatisfy { $0.effect == template.effect }, template.id)
+
+            VideoTemplate.removeTemplate(from: &project)
+            XCTAssertTrue(project.clips.allSatisfy { $0.effect == EffectKind.none }, template.id)
+            tested += 1
+        }
+        XCTAssertEqual(tested, TemplateLibrary.all.count - 1, "Every style but Simple has an effect to take away")
+    }
+
+    // MARK: - Words and stickers that move
+
+    func testTheWordsAndStickersOfAStyleMoveInItsWay() throws {
+        // Her own sticker moves in a way she chose: a style never changes it.
+        let ownSticker = TextOverlay(kind: OverlayKind.sticker, text: "*", size: 0.2, x: 0.5, y: 0.5,
+                                     motion: OverlayMotion.swing)
+        let ownText = TextOverlay(text: "Mine", start: 1, duration: 2)
+        for template in TemplateLibrary.all {
+            var project = sampleProject()
+            project.overlays = [ownText, ownSticker]
+            template.apply(to: &project)
+
+            let words = project.overlays.filter { $0.fromTemplate && $0.kind == OverlayKind.text }
+            let stickers = project.overlays.filter { $0.fromTemplate && $0.kind == OverlayKind.sticker }
+            if template.id != "simple" {
+                XCTAssertFalse(words.isEmpty, template.id)
+                XCTAssertFalse(stickers.isEmpty, template.id)
+            }
+            XCTAssertTrue(words.allSatisfy { $0.motion == template.wordsMotion }, template.id)
+            XCTAssertTrue(stickers.allSatisfy { $0.motion == template.stickerMotion }, template.id)
+            XCTAssertEqual(project.overlays.filter { !$0.fromTemplate }, [ownText, ownSticker], template.id)
+
+            VideoTemplate.removeTemplate(from: &project)
+            XCTAssertEqual(project.overlays, [ownText, ownSticker], template.id)
+        }
+
+        // A change of style brings the moves of the new one.
+        let first = try style("birthday")
+        let second = try style("love")
+        XCTAssertNotEqual(first.wordsMotion, second.wordsMotion, "This test needs words that move differently")
+        XCTAssertNotEqual(first.stickerMotion, second.stickerMotion, "This test needs stickers that move differently")
+        var project = sampleProject()
+        first.apply(to: &project)
+        second.apply(to: &project)
+        XCTAssertFalse(project.overlays.isEmpty)
+        for item in project.overlays {
+            let wanted: OverlayMotion = item.kind == OverlayKind.sticker ? second.stickerMotion : second.wordsMotion
+            XCTAssertEqual(item.motion, wanted, item.text)
         }
     }
 
@@ -569,6 +797,8 @@ final class TemplateTests: XCTestCase {
         XCTAssertTrue(made.startOfferDone)
         XCTAssertNil(made.templateID)
         XCTAssertTrue(made.clips.allSatisfy { $0.filter == FilterKind.vivid })
+        // The plain nice look moves nothing: no effect on any clip.
+        XCTAssertTrue(made.clips.allSatisfy { $0.effect == EffectKind.none })
         XCTAssertEqual(made.transition, TransitionStyle.dissolve)
         XCTAssertEqual(made.music?.builtInID, BuiltInMusic.all.first?.id)
         // The sample has videos with sound of their own, so the tune comes in quiet.
@@ -599,15 +829,18 @@ final class TemplateTests: XCTestCase {
         template.apply(to: &project)
         XCTAssertEqual(project.templateID, template.id)
         XCTAssertTrue(project.clips.allSatisfy { $0.filter == template.filter })
+        XCTAssertTrue(project.clips.allSatisfy { $0.effect == template.effect })
         XCTAssertEqual(project.music?.builtInID, template.tuneID)
         XCTAssertEqual(project.transition, template.transition)
         assertSameClips(project, source, "a style after the automatic edit")
     }
 
-    func testMakeBeautifulKeepsWhatIsHers() async {
+    func testMakeBeautifulKeepsWhatIsHers() async throws {
+        let hers: EffectKind = try herOwnEffect()
         var start = sampleProject()
         start.clips[0].filter = .mono
         start.clips[0].brightness = 0.3
+        start.clips[0].effect = hers
         start.transition = .slide
         start.canvas = .square
         start.background = .black
@@ -619,12 +852,25 @@ final class TemplateTests: XCTestCase {
         XCTAssertTrue(made.startOfferDone)
         XCTAssertEqual(made.clips[0].filter, FilterKind.mono)
         XCTAssertEqual(made.clips[0].brightness, 0.3, accuracy: 0.0001)
+        XCTAssertEqual(made.clips[0].effect, hers)
         XCTAssertEqual(made.clips[1].filter, FilterKind.vivid)
+        XCTAssertEqual(made.clips[1].effect, EffectKind.none)
         XCTAssertEqual(made.transition, TransitionStyle.slide)
         XCTAssertEqual(made.canvas, CanvasFormat.square)
         XCTAssertEqual(made.background, CanvasBackground.black)
         XCTAssertEqual(made.music, song)
         assertSameClips(made, source, "automatic edit")
+
+        // With a style her look and her effect stay as well; the free clips get the style's.
+        let template = try style("birthday")
+        let styled = await AutoDirector.makeBeautiful(source, template: template, mediaFolder: emptyFolder())
+        XCTAssertEqual(styled.clips[0].filter, FilterKind.mono)
+        XCTAssertEqual(styled.clips[0].effect, hers)
+        XCTAssertEqual(styled.clips[1].filter, template.filter)
+        XCTAssertEqual(styled.clips[1].effect, template.effect)
+        XCTAssertEqual(styled.clips[2].effect, template.effect)
+        XCTAssertEqual(styled.music, song)
+        assertSameClips(styled, source, "automatic edit with a style")
     }
 
     func testMakeBeautifulChoosesTheShapeByPlayTime() async {
@@ -667,6 +913,8 @@ final class TemplateTests: XCTestCase {
         XCTAssertEqual(made.background, CanvasBackground.blur)
         XCTAssertEqual(made.music?.builtInID, template.tuneID)
         XCTAssertEqual(made.transition, template.transition)
+        XCTAssertTrue(made.clips.allSatisfy { $0.filter == template.filter })
+        XCTAssertTrue(made.clips.allSatisfy { $0.effect == template.effect })
         assertSameClips(made, source, "automatic edit with a style")
 
         // The style sits on the finished shape exactly as if it had been put on a wide video.
@@ -678,6 +926,7 @@ final class TemplateTests: XCTestCase {
         XCTAssertEqual(made.overlays.map { $0.x }, direct.overlays.map { $0.x })
         XCTAssertEqual(made.overlays.map { $0.y }, direct.overlays.map { $0.y })
         XCTAssertEqual(made.overlays.map { $0.start }, direct.overlays.map { $0.start })
+        XCTAssertEqual(made.overlays.map { $0.motion }, direct.overlays.map { $0.motion })
         XCTAssertEqual(made.soundEffects.map { $0.soundID }, direct.soundEffects.map { $0.soundID })
         XCTAssertEqual(made.overlays.filter { $0.fromTemplate }.count, made.overlays.count)
 

@@ -270,3 +270,49 @@ so they must be honest and not flaky:
 - when the environment variable `SHOTS_DIR` is set, also write a few decoded frames as JPEG
   (`engine-<name>.jpg`) and the exported .mp4 files there, so a person can look at them after the CI run.
 - print the output file size and pixel size of each export with a `SAJILO-TEST:` prefix.
+
+## Addendum: 1.6, the richer picture (2026-12-13)
+The exact names the parts of 1.6 were written against are in `docs/CONTRACT_16.md`. What a frame is now, in order:
+1. The clip's upright picture, the owner's rotation and mirror (as before).
+2. Green screen (`ChromaKeyRenderer.cutOut`): `ChromaKey.mode` is `color` (one plain colour, now with spill
+   removal and a cleaned edge, `ChromaKey.edge`) or `person` (`PersonCutout`: Vision finds the people, no cloth
+   needed; the picture comes back unchanged when the phone cannot do it). The backdrop is a picture or video of
+   her own, one of the plain colours or ready-made pictures (`ChromaBackdropArt`), or, for `blur`, the clip's
+   own picture blurred.
+3. The polish engine's correction (`PolishRenderer.correct`), when `Project.polish` is on.
+4. The look (`LookRenderer.apply`): the eleven older looks or one of twelve colour grades (`LookGrades`, a
+   colour cube each), mixed with the untouched picture by `Clip.filterStrength`; then the four adjustments.
+5. Scaled to its place on the canvas (as before).
+6. The polish engine's finishing (`PolishRenderer.finish`): a dark clip is cleaned of some noise, every clip
+   is sharpened a little. It is done to the picture alone, at the size it is shown, and only then is the
+   project background put behind it (sharpened together with black edges, the border of the picture would
+   get a bright hairline). A green-screen clip is finished together with its backdrop, which fills the canvas.
+7. The clip's moving effect (`EffectRenderer.apply`, `Clip.effect`): falling or rising things
+   (`EffectParticles`, drawn for each frame from the time alone) or a change of the picture itself.
+8. Two clips in a transition are blended (`TransitionStyle` gained `flash` and `zoom`).
+9. The veil, then texts and stickers, each where its `TextOverlay.motion` puts it at this moment
+   (`RenderOverlay.placed(at:)`).
+
+The polish engine (`ios/Sources/Engine/PolishRenderer.swift`):
+- `PolishAnalyser.tunings(for:mediaFolder:)` measures each FILE once (a photo itself, a video at 15, 50 and
+  85 percent of the whole file, 96 pixels on the longer side) and remembers the answer for as long as the app
+  runs. Measuring the file, not the part in use, means trimming or cutting never changes how a clip looks.
+- `PolishRenderer.tuning(from:)` turns the measurement into six numbers (`PolishTuning`): black point, white
+  point, gamma, S-curve, vibrance, and how dim the clip is. The limits are deliberate: whites are stretched 60
+  percent of the way and never by more than a quarter, the middle is lifted less the more deep shadow and
+  spread the picture has (a night street or a sunset stays dark), a picture that is nearly grey by nature gets
+  little extra colour, and the colour of the light is never changed (a guess at it took the warmth out of
+  skin and yellow cloth in three of twelve test photographs).
+- `PolishRenderer.corrected(red:green:blue:tuning:)` is the pure function; `correct` bakes it into a 32-cube.
+  Above the white point the picture rolls off along a parabola that lands exactly on white: nothing is cut.
+- `CompositionBuilder.build` puts each clip's tuning into its `RenderLayer.polish` when `Project.polish` is on.
+  `structureKey` does not change with it.
+- A project made in code starts with `polish` false, and a saved video from before 1.6 decodes as false, so
+  old videos look as they did. `ProjectStore.createProject` switches it on for a new video. The switch is in
+  the Magic tool (`magic.polish.on`, `magic.polish.off`); "Make it beautiful" switches it on too.
+- The numbers were tuned with a numpy prototype on twelve public domain photographs and on damaged copies
+  of four of them (darkened, hazed, dulled): `PolishTests` holds a few of its results, so the Swift code and
+  the prototype cannot drift apart unnoticed.
+
+`structureKey` does NOT change for: a clip's effect, look strength, a text's motion, the green screen's mode,
+edge or backdrop colour, the music's fades, or `Project.polish`.

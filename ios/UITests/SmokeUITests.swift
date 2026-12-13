@@ -184,6 +184,138 @@ final class SmokeUITests: XCTestCase {
         tap(id, timeout: 2, file: file, line: line)
     }
 
+    /// A point on the screen, given in the screen's own points.
+    private func screenPoint(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
+        let screen = app.frame
+        return app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+            .withOffset(CGVector(dx: x - screen.minX, dy: y - screen.minY))
+    }
+
+    /// Brings a control of the open panel well into the part of the panel that shows, so that a tap in
+    /// its middle lands on it. `revealInPanel` stops as soon as the middle is anywhere on the screen. In a
+    /// long panel or in a grid of big tiles (Look and Effects since 1.6) that middle can then still lie
+    /// under the panel's title and help line, or under its soft lower edge and the home bar, and a tap
+    /// there does nothing. Here the middle must lie at least 80 points below Done (a help line in Nepali
+    /// can take three lines and reach below Done), at least 50 points above the bottom of the screen and
+    /// 30 points in from the sides. The list is moved up or down by as much as that needs; a control in a
+    /// row that moves sideways (the ways a text moves) is brought in by moving its row. The search ends
+    /// when the control no longer moves: the list is at its end, and what shows then is tapped as it is.
+    private func revealWellInPanel(_ id: String) {
+        let target = el(id)
+        guard target.waitForExistence(timeout: 8) else { return }
+        var tries = 0
+        var stuck = 0
+        while tries < 16 && stuck < 2 {
+            let done = el("panel.done")
+            guard target.exists, done.exists else { break }
+            let frame = target.frame
+            let screen = app.frame
+            let top = done.frame.maxY + 80
+            let bottom = screen.maxY - 50
+            guard frame.width > 1, frame.height > 1, bottom - top > 40 else { break }
+            let left = screen.minX + 30
+            let right = screen.maxX - 30
+            let heightIsGood = frame.midY > top && frame.midY < bottom
+            let sideIsGood = frame.midX > left && frame.midX < right
+            if heightIsGood && sideIsGood { break }
+            // How far the middle is from the good part, to tell afterwards whether the drag brought it closer.
+            let missHeightBefore: CGFloat = max(top - frame.midY, frame.midY - bottom, 0)
+            let missSideBefore: CGFloat = max(left - frame.midX, frame.midX - right, 0)
+            let missBefore: CGFloat = missHeightBefore + missSideBefore
+            if heightIsGood {
+                // Only its row has to move. The finger goes down in the middle of the screen, on that row.
+                let toTheRight = frame.midX > screen.midX
+                let start = screenPoint(screen.midX, frame.midY)
+                let end = start.withOffset(CGVector(dx: toTheRight ? -170 : 170, dy: 0))
+                start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
+            } else {
+                // The finger goes down near the left edge, clear of the knob of a slider (a drag that starts
+                // on it would move the slider, not the list), and moves the list by as much as brings the
+                // middle of the control to the middle of the good part, at most what fits on the screen.
+                let goal = (top + bottom) / 2
+                let x = screen.minX + 40
+                if frame.midY >= bottom {
+                    // Too low: the list goes up.
+                    let low = screen.maxY - 60
+                    let distance = min(frame.midY - goal, 240)
+                    let start = screenPoint(x, low)
+                    let end = screenPoint(x, low - distance)
+                    start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
+                } else {
+                    // Too high: the list goes down.
+                    let distance = min(goal - frame.midY, max(screen.maxY - 20 - top, 0))
+                    let start = screenPoint(x, top)
+                    let end = screenPoint(x, top + distance)
+                    start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
+                }
+            }
+            // Held at the end and given time: a list that is still gliding gives a wrong frame.
+            Thread.sleep(forTimeInterval: 0.6)
+            guard target.exists else { break }
+            let moved = target.frame
+            let missHeightAfter: CGFloat = max(top - moved.midY, moved.midY - bottom, 0)
+            let missSideAfter: CGFloat = max(left - moved.midX, moved.midX - right, 0)
+            let missAfter: CGFloat = missHeightAfter + missSideAfter
+            // No closer: the list is at its end (a list pulled past its end springs back), or a slider took
+            // the drag. Twice in a row ends the search.
+            if missAfter > missBefore - 4 {
+                stuck += 1
+            } else {
+                stuck = 0
+            }
+            tries += 1
+        }
+    }
+
+    /// `tapInPanel`, but the control is first brought well into view (`revealWellInPanel`). Used for the
+    /// controls that came with 1.6. A miss is a failure and a MISSING or HIDDEN picture, and the test goes on.
+    private func tapWellInPanel(_ id: String, file: StaticString = #filePath, line: UInt = #line) {
+        revealWellInPanel(id)
+        tap(id, timeout: 2, file: file, line: line)
+    }
+
+    /// True when the time under the preview ("0:04 / 0:09") stays the same for over a second, so the video
+    /// is not playing. It shows whole seconds, so a video that plays changes it within that time.
+    private func videoStandsStill() -> Bool {
+        let time = el("editor.time")
+        guard time.exists else { return true }
+        let before = time.label
+        Thread.sleep(forTimeInterval: 1.2)
+        guard time.exists else { return true }
+        return time.label == before
+    }
+
+    /// Waits until the video stands still, at most `timeout` seconds.
+    private func waitUntilStill(timeout: TimeInterval = 20) {
+        guard el("editor.time").waitForExistence(timeout: 3) else { return }
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if videoStandsStill() { return }
+        }
+    }
+
+    /// Puts the playhead at the start of clip `index` again: when the video stands still, a tap on its
+    /// card. Several steps since 1.6 play part of the video so that the change is seen or heard, and
+    /// closing a panel does not stop it. The clip tools work on the clip under the playhead, so without
+    /// this they would work on whatever clip the video had reached (Speed and Sound could meet the photo,
+    /// which has neither). Before 1.6 nothing moved the playhead after "Cut", so the clip tools always
+    /// worked on clip 1, the second part of the first video; this keeps it so.
+    private func backToClip(_ index: Int) {
+        let id = "clip.\(index)"
+        var tries = 0
+        while tries < 3 {
+            waitUntilStill()
+            guard el(id).waitForExistence(timeout: 5) else { return }
+            reveal(id, rowPrefix: "clip.")
+            settle(0.4)
+            tap(id, rowPrefix: "clip.")
+            settle(0.8)
+            // A tap on a card moves the playhead but does not stop a video that still plays: then once more.
+            if videoStandsStill() { return }
+            tries += 1
+        }
+    }
+
     private func openTool(_ tool: String, file: StaticString = #filePath, line: UInt = #line) -> Bool {
         guard el("tool.more").waitForExistence(timeout: 10) else {
             shot("MISSING-toolrow-before-" + tool)
@@ -295,6 +427,14 @@ final class SmokeUITests: XCTestCase {
 
         // Every tool, once
         if openTool("magic") {
+            // Since 1.6: "Clear, bright picture" (the polish engine), off for one picture and on again.
+            tapWellInPanel("magic.polish.off")
+            settle(1.5)
+            shot("magic-polish-off")
+            tapWellInPanel("magic.polish.on")
+            settle(1.0)
+            // That card is at the bottom of the panel and the big button at its top.
+            revealWellInPanel("magic.apply")
             tapInPanel("magic.apply")
             settle(1.5)
             shot("magic-applied")
@@ -336,6 +476,10 @@ final class SmokeUITests: XCTestCase {
             tapInPanel("text.pos.top")
             settle(1.2)
             shot("text-added")
+            // Since 1.6: how the text moves. The choice plays the start of the text, so it is seen moving.
+            tapWellInPanel("text.motion.pop")
+            settle(1.5)
+            shot("text-moving")
             closeTool()
         }
         if openTool("music") {
@@ -354,6 +498,14 @@ final class SmokeUITests: XCTestCase {
                 shot("MISSING-music.more")
                 XCTFail("no More music button")
             }
+            // Since 1.6, in the card of the song in use: where the song starts (5 seconds a press) and a
+            // soft start. Each press plays the video from its beginning.
+            tapWellInPanel("music.start.plus")
+            settle(1.2)
+            need("music.start.value", timeout: 5)
+            tapWellInPanel("music.softStart")
+            settle(1.2)
+            shot("music-start-soft")
             closeTool()
         }
         if openTool("effects") {
@@ -365,14 +517,49 @@ final class SmokeUITests: XCTestCase {
             tapInPanel("sfx.auto")
             settle(1.0)
             shot("sounds-added")
+            // Since 1.6: each placed sound can be made louder and moved. Each press plays the stretch around it.
+            tapWellInPanel("sfx.louder.0")
+            settle(1.0)
+            tapWellInPanel("sfx.later.0")
+            settle(1.5)
+            shot("sound-louder-later")
             closeTool()
         }
+        // The steps above played parts of the video. The clip tools below work on the clip under the playhead.
+        backToClip(1)
         if openTool("filter") {
+            // Since 1.6 the looks are a grid that scrolls up and down.
+            revealWellInPanel("filter.vivid")
             tapInPanel("filter.vivid")
             settle(1.2)
             shot("look-chosen")
+            // One of the new looks, then less of it.
+            tapWellInPanel("filter.cinema")
+            settle(1.2)
+            shot("look-cinema")
+            tapWellInPanel("filter.strength.minus")
+            tapWellInPanel("filter.strength.minus")
+            settle(1.2)
+            shot("look-less-strong")
             closeTool()
         }
+        // Since 1.6: "Effects", things that move over a clip. Falling paper stays on every clip, so the save
+        // at the end shows that a video with an effect can be saved.
+        if openTool("visual") {
+            tapWellInPanel("visual.confetti")
+            settle(2.0)
+            shot("effect-confetti")
+            tapWellInPanel("visual.glow")
+            settle(2.0)
+            shot("effect-glow")
+            tapWellInPanel("visual.confetti")
+            settle(1.0)
+            tapWellInPanel("visual.all")
+            settle(1.5)
+            shot("effect-all-clips")
+            closeTool()
+        }
+        backToClip(1)
         if openTool("speed") {
             tapInPanel("speed.fast")
             settle(1.5)
@@ -389,8 +576,13 @@ final class SmokeUITests: XCTestCase {
             tapInPanel("sticker.0")
             settle(1.2)
             shot("sticker-added")
+            // Since 1.6: how the chosen sticker moves.
+            tapWellInPanel("sticker.motion.float")
+            settle(1.5)
+            shot("sticker-moving")
             closeTool()
         }
+        backToClip(1)
         if openTool("adjust") {
             tapInPanel("adjust.brightness.plus")
             tapInPanel("adjust.brightness.plus")
@@ -415,6 +607,12 @@ final class SmokeUITests: XCTestCase {
             tapInPanel("transition.dissolve")
             settle(1.2)
             shot("blend-soft")
+            // Since 1.6: a flash of light, and the picture coming closer. Zoom stays chosen.
+            tapWellInPanel("transition.flash")
+            settle(1.2)
+            tapWellInPanel("transition.zoom")
+            settle(1.2)
+            shot("blend-zoom")
             closeTool()
         }
         if openTool("greenScreen") {
@@ -429,6 +627,18 @@ final class SmokeUITests: XCTestCase {
             }
             shot("green-on")
             if el("green.off").waitForExistence(timeout: 6) {
+                // Since 1.6: a cleaner edge, a ready-made picture behind, and the person cut out without a cloth.
+                tapWellInPanel("green.edge.plus")
+                settle(0.8)
+                tapWellInPanel("green.bg.sunset")
+                settle(1.5)
+                shot("green-sunset")
+                tapWellInPanel("green.mode.person")
+                settle(2.0)
+                shot("green-person")
+                tapWellInPanel("green.mode.color")
+                settle(1.0)
+                revealWellInPanel("green.off")
                 tapInPanel("green.off")
                 settle(0.8)
             } else {

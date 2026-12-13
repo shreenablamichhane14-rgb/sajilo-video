@@ -1,9 +1,11 @@
 import CoreGraphics
 import Foundation
 
-// Sajilo Video: the ready-made styles ("templates"). One tap dresses a whole video: its look, the change
-// from one clip to the next, a tune, words at the beginning and at the end, two small stickers and a sound.
-// Plain values and pure functions. No UI and no AVFoundation in here.
+// Sajilo Video: the ready-made styles ("templates"). One tap dresses a whole video: a colour grade, a
+// moving effect on every clip (balloons, falling flowers, a slow step closer ...), the change from one
+// clip to the next, a tune, words at the beginning and at the end that move in, two small stickers in
+// the top corners that keep moving, and a sound. Plain values and pure functions. No UI and no
+// AVFoundation in here.
 //
 // How the screens use it, always inside ONE `vm.apply`, so that Undo takes it back in one step:
 //     vm.apply { project in template.apply(to: &project) }
@@ -25,6 +27,8 @@ struct VideoTemplate: Identifiable, Hashable {
     var filter: FilterKind
     /// The change from one clip to the next.
     var transition: TransitionStyle
+    /// The moving effect every clip gets. `none` = the picture stays as it is. Since 1.6.
+    var effect: EffectKind
     /// A tune of `BuiltInMusic`. nil = this style brings no music.
     var tuneID: String?
     /// 0 to 1. On a video with sound of its own the tune comes in quieter (`VideoTemplate.musicLevel`).
@@ -43,12 +47,20 @@ struct VideoTemplate: Identifiable, Hashable {
     var openingSoundID: String?
     /// Seconds a photo stays on screen.
     var photoSeconds: Double
+    /// How the opening and the closing words come in: pop, rise or drop. `none` = they just appear.
+    /// Since 1.6.
+    var wordsMotion: OverlayMotion
+    /// How the small corner stickers move for as long as they show: float, pulse or swing. `none` =
+    /// they stand still. Since 1.6.
+    var stickerMotion: OverlayMotion
 
     init(id: String, titleEN: String, titleNE: String, symbol: String, blurbEN: String, blurbNE: String,
-         filter: FilterKind, transition: TransitionStyle, tuneID: String?, musicVolume: Double = 0.35,
+         filter: FilterKind, transition: TransitionStyle, effect: EffectKind = EffectKind.none,
+         tuneID: String?, musicVolume: Double = 0.35,
          openingEN: String? = nil, openingNE: String? = nil, openingStyle: TextStyle = TextStyle.plain,
          closingEN: String? = nil, closingNE: String? = nil, stickers: [String] = [],
-         openingSoundID: String? = nil, photoSeconds: Double = 4) {
+         openingSoundID: String? = nil, photoSeconds: Double = 4,
+         wordsMotion: OverlayMotion = OverlayMotion.none, stickerMotion: OverlayMotion = OverlayMotion.none) {
         self.id = id
         self.titleEN = titleEN
         self.titleNE = titleNE
@@ -57,6 +69,7 @@ struct VideoTemplate: Identifiable, Hashable {
         self.blurbNE = blurbNE
         self.filter = filter
         self.transition = transition
+        self.effect = effect
         self.tuneID = tuneID
         self.musicVolume = musicVolume
         self.openingEN = openingEN
@@ -67,146 +80,230 @@ struct VideoTemplate: Identifiable, Hashable {
         self.stickers = stickers
         self.openingSoundID = openingSoundID
         self.photoSeconds = photoSeconds
+        self.wordsMotion = wordsMotion
+        self.stickerMotion = stickerMotion
     }
 }
 
 // MARK: - The styles that ship with the app
 
-/// The ready-made styles, in the order the screens show them.
+/// The ready-made styles, in the order the screens show them (two in a row): the celebrations first,
+/// then people, then places and things. "Simple" stays last.
 enum TemplateLibrary {
     static let all: [VideoTemplate] = [
-        birthday, festival, family, travel, prayer, wedding, baby, food, simple
+        birthday, festival, party, wedding, family, love, baby, memories, travel, prayer, food, simple
     ]
 
     static func template(id: String) -> VideoTemplate? {
         return all.first { $0.id == id }
     }
 
+    // Every style but "Simple" is seen at a glance: its own moving effect (no two styles share one),
+    // one of the colour grades of 1.6, words that move in and corner stickers that keep moving.
+
+    /// Bright party colours, balloons that rise, a flash of light between the clips.
     private static let birthday = VideoTemplate(
         id: "birthday",
         titleEN: "Birthday", titleNE: "जन्मदिन",
         symbol: "🎂",
         blurbEN: "Cake, balloons and a happy tune", blurbNE: "केक, बेलुन र रमाइलो धुन",
-        filter: FilterKind.vivid, transition: TransitionStyle.slide,
+        filter: FilterKind.festive, transition: TransitionStyle.flash,
+        effect: EffectKind.balloons,
         tuneID: "happy", musicVolume: 0.4,
         openingEN: "Happy Birthday!", openingNE: "जन्मदिनको शुभकामना!",
         openingStyle: TextStyle.yellow,
         closingEN: "With love and blessings", closingNE: "धेरै धेरै माया र आशीर्वाद",
         stickers: ["🎂", "🎈"],
         openingSoundID: "tada",
-        photoSeconds: 4)
+        photoSeconds: 4,
+        wordsMotion: OverlayMotion.pop, stickerMotion: OverlayMotion.float)
 
+    /// Marigold and tika colours, flowers falling over every clip.
     private static let festival = VideoTemplate(
         id: "festival",
         titleEN: "Festival", titleNE: "चाडपर्व",
         symbol: "🪔",
         blurbEN: "Dashain, Tihar and other festivals", blurbNE: "दसैँ, तिहार र अरू चाडपर्व",
-        filter: FilterKind.vivid, transition: TransitionStyle.dissolve,
+        filter: FilterKind.festive, transition: TransitionStyle.dissolve,
+        effect: EffectKind.petals,
         tuneID: "festive", musicVolume: 0.4,
         openingEN: "Festival greetings!", openingNE: "चाडपर्वको शुभकामना!",
         openingStyle: TextStyle.banner,
         closingEN: "Best wishes to everyone", closingNE: "सबैलाई शुभकामना",
         stickers: ["🪔", "🌺"],
         openingSoundID: "sparkle",
-        photoSeconds: 4)
+        photoSeconds: 4,
+        wordsMotion: OverlayMotion.pop, stickerMotion: OverlayMotion.swing)
 
-    private static let family = VideoTemplate(
-        id: "family",
-        titleEN: "Family", titleNE: "परिवार",
-        symbol: "👪",
-        blurbEN: "Sweet memories with family", blurbNE: "परिवारसँगको मीठो सम्झना",
-        filter: FilterKind.warm, transition: TransitionStyle.dissolve,
-        tuneID: "warm", musicVolume: 0.35,
-        openingEN: "Our family", openingNE: "हाम्रो परिवार",
-        openingStyle: TextStyle.boxed,
-        closingEN: "Together, always", closingNE: "सधैँ सँगै",
-        stickers: ["💖", "🏡"],
-        openingSoundID: nil,
-        photoSeconds: 5)
+    /// Rich colours, falling paper and a flash between the clips, for a dance or a celebration.
+    private static let party = VideoTemplate(
+        id: "party",
+        titleEN: "Party", titleNE: "नाचगान",
+        symbol: "🎉",
+        blurbEN: "For dancing and celebrations", blurbNE: "नाचगान र रमाइलोको लागि",
+        filter: FilterKind.festive, transition: TransitionStyle.flash,
+        effect: EffectKind.confetti,
+        tuneID: "festive", musicVolume: 0.4,
+        openingEN: "Party time!", openingNE: "रमाइलो गरौँ!",
+        openingStyle: TextStyle.yellow,
+        closingEN: "Dance and be happy!", closingNE: "नाच्नुहोस्, खुसी रहनुहोस्!",
+        stickers: ["🎉", "💃"],
+        openingSoundID: "drumroll",
+        photoSeconds: 3,
+        wordsMotion: OverlayMotion.drop, stickerMotion: OverlayMotion.swing)
 
-    private static let travel = VideoTemplate(
-        id: "travel",
-        titleEN: "Trip", titleNE: "घुमघाम",
-        symbol: "🗻",
-        blurbEN: "For trips and outings", blurbNE: "घुम्न गएको बेलाको लागि",
-        filter: FilterKind.chrome, transition: TransitionStyle.slide,
-        tuneID: "happy", musicVolume: 0.35,
-        openingEN: "Our trip", openingNE: "हाम्रो घुमघाम",
-        openingStyle: TextStyle.outline,
-        closingEN: "What a lovely time!", closingNE: "कस्तो रमाइलो भयो!",
-        stickers: ["🗻", "📸"],
-        openingSoundID: "camera",
-        photoSeconds: 4)
-
-    private static let prayer = VideoTemplate(
-        id: "prayer",
-        titleEN: "Prayer", titleNE: "पूजा",
-        symbol: "🙏",
-        blurbEN: "For puja and temple visits", blurbNE: "पूजा र मन्दिर दर्शनको लागि",
-        filter: FilterKind.warm, transition: TransitionStyle.dissolve,
-        tuneID: "calm", musicVolume: 0.3,
-        openingEN: "Our puja", openingNE: "हाम्रो पूजा",
-        openingStyle: TextStyle.elegant,
-        closingEN: "May everyone be blessed", closingNE: "सबैको कल्याण होस्",
-        stickers: ["🙏", "🌼"],
-        openingSoundID: "bell",
-        photoSeconds: 5)
-
+    /// Golden light and glittering sparkles.
     private static let wedding = VideoTemplate(
         id: "wedding",
         titleEN: "Wedding", titleNE: "बिहे",
         symbol: "💐",
         blurbEN: "Golden colours, sitar and tabla", blurbNE: "सुनौलो रङ, सितार र तबलाको धुन",
-        filter: FilterKind.warm, transition: TransitionStyle.dissolve,
+        filter: FilterKind.golden, transition: TransitionStyle.dissolve,
+        effect: EffectKind.sparkles,
         tuneID: "raga", musicVolume: 0.4,
         openingEN: "Happy wedding day!", openingNE: "बिहेको शुभकामना!",
         openingStyle: TextStyle.banner,
         closingEN: "Best wishes to the couple", closingNE: "नयाँ जोडीलाई शुभकामना",
         stickers: ["💐", "💕"],
         openingSoundID: "sparkle",
-        photoSeconds: 5)
+        photoSeconds: 5,
+        wordsMotion: OverlayMotion.rise, stickerMotion: OverlayMotion.pulse)
 
+    /// Warm golden light and soft round lights drifting by.
+    private static let family = VideoTemplate(
+        id: "family",
+        titleEN: "Family", titleNE: "परिवार",
+        symbol: "👪",
+        blurbEN: "Sweet memories with family", blurbNE: "परिवारसँगको मीठो सम्झना",
+        filter: FilterKind.golden, transition: TransitionStyle.dissolve,
+        effect: EffectKind.bokeh,
+        tuneID: "warm", musicVolume: 0.35,
+        openingEN: "Our family", openingNE: "हाम्रो परिवार",
+        openingStyle: TextStyle.boxed,
+        closingEN: "Together, always", closingNE: "सधैँ सँगै",
+        stickers: ["💖", "🏡"],
+        openingSoundID: nil,
+        photoSeconds: 5,
+        wordsMotion: OverlayMotion.rise, stickerMotion: OverlayMotion.float)
+
+    /// A soft rosy look and hearts that float up, for an anniversary or someone dear.
+    private static let love = VideoTemplate(
+        id: "love",
+        titleEN: "Love", titleNE: "माया",
+        symbol: "❤️",
+        blurbEN: "For an anniversary or someone dear", blurbNE: "बिहेको वर्षगाँठ वा प्यारो मान्छेको लागि",
+        filter: FilterKind.rose, transition: TransitionStyle.dissolve,
+        effect: EffectKind.hearts,
+        tuneID: "warm", musicVolume: 0.35,
+        openingEN: "All my love", openingNE: "मेरो सबै माया",
+        openingStyle: TextStyle.elegant,
+        closingEN: "Love you always", closingNE: "सधैँ माया गरिरहन्छु",
+        stickers: ["💞", "🌹"],
+        openingSoundID: "kiss",
+        photoSeconds: 5,
+        wordsMotion: OverlayMotion.rise, stickerMotion: OverlayMotion.pulse)
+
+    /// Soft airy colours and bubbles.
     private static let baby = VideoTemplate(
         id: "baby",
         titleEN: "Baby", titleNE: "नानीबाबु",
         symbol: "👶",
         blurbEN: "Soft light and a gentle tune", blurbNE: "नरम उज्यालो र शान्त धुन",
-        filter: FilterKind.bright, transition: TransitionStyle.dissolve,
+        filter: FilterKind.pastel, transition: TransitionStyle.dissolve,
+        effect: EffectKind.bubbles,
         tuneID: "calm", musicVolume: 0.3,
         openingEN: "Our little joy", openingNE: "हाम्रो सानो खुसी",
         openingStyle: TextStyle.plain,
         closingEN: "Lots of love to you", closingNE: "तिमीलाई धेरै माया",
         stickers: ["👶", "🍼"],
         openingSoundID: "kiss",
-        photoSeconds: 5)
+        photoSeconds: 5,
+        wordsMotion: OverlayMotion.pop, stickerMotion: OverlayMotion.float)
 
+    /// An old cine film: faded print colours, grain and scratches, for old photos and looking back.
+    private static let memories = VideoTemplate(
+        id: "memories",
+        titleEN: "Memories", titleNE: "सम्झना",
+        symbol: "🖼️",
+        blurbEN: "For old photos and days gone by", blurbNE: "पुराना फोटो र बितेका दिनको लागि",
+        filter: FilterKind.film, transition: TransitionStyle.dissolve,
+        effect: EffectKind.oldFilm,
+        tuneID: "calm", musicVolume: 0.35,
+        openingEN: "Those golden days", openingNE: "ती सुनौला दिन",
+        openingStyle: TextStyle.boxed,
+        closingEN: "Forever in our hearts", closingNE: "सधैँ हाम्रो मनमा",
+        stickers: ["📷", "💛"],
+        openingSoundID: "camera",
+        photoSeconds: 5,
+        wordsMotion: OverlayMotion.rise, stickerMotion: OverlayMotion.float)
+
+    /// The cinema look, every clip slowly coming closer, and a step closer from one clip to the next.
+    private static let travel = VideoTemplate(
+        id: "travel",
+        titleEN: "Trip", titleNE: "घुमघाम",
+        symbol: "🗻",
+        blurbEN: "For trips and outings", blurbNE: "घुम्न गएको बेलाको लागि",
+        filter: FilterKind.cinema, transition: TransitionStyle.zoom,
+        effect: EffectKind.slowZoom,
+        tuneID: "happy", musicVolume: 0.35,
+        openingEN: "Our trip", openingNE: "हाम्रो घुमघाम",
+        openingStyle: TextStyle.outline,
+        closingEN: "What a lovely time!", closingNE: "कस्तो रमाइलो भयो!",
+        stickers: ["🗻", "📸"],
+        openingSoundID: "camera",
+        photoSeconds: 4,
+        wordsMotion: OverlayMotion.rise, stickerMotion: OverlayMotion.swing)
+
+    /// Warm golden light, and the lamps and bright parts glow softly.
+    private static let prayer = VideoTemplate(
+        id: "prayer",
+        titleEN: "Prayer", titleNE: "पूजा",
+        symbol: "🙏",
+        blurbEN: "For puja and temple visits", blurbNE: "पूजा र मन्दिर दर्शनको लागि",
+        filter: FilterKind.golden, transition: TransitionStyle.dissolve,
+        effect: EffectKind.glow,
+        tuneID: "calm", musicVolume: 0.3,
+        openingEN: "Our puja", openingNE: "हाम्रो पूजा",
+        openingStyle: TextStyle.elegant,
+        closingEN: "May everyone be blessed", closingNE: "सबैको कल्याण होस्",
+        stickers: ["🙏", "🌼"],
+        openingSoundID: "bell",
+        photoSeconds: 5,
+        wordsMotion: OverlayMotion.rise, stickerMotion: OverlayMotion.float)
+
+    /// Rich colours that make food look tasty, and warm light at the edges. Nothing falls over the food.
     private static let food = VideoTemplate(
         id: "food",
         titleEN: "Food", titleNE: "खाना",
         symbol: "🍛",
         blurbEN: "For cooking and feasts", blurbNE: "भान्सा र भोजको भिडियो",
-        filter: FilterKind.vivid, transition: TransitionStyle.slide,
+        filter: FilterKind.festive, transition: TransitionStyle.slide,
+        effect: EffectKind.lightLeak,
         tuneID: "happy", musicVolume: 0.35,
         openingEN: "Today's tasty food", openingNE: "आजको मीठो खाना",
         openingStyle: TextStyle.yellow,
         closingEN: "Come and eat!", closingNE: "खान आउनुहोस्!",
         stickers: ["🍛", "😋"],
         openingSoundID: "pop",
-        photoSeconds: 4)
+        photoSeconds: 4,
+        wordsMotion: OverlayMotion.pop, stickerMotion: OverlayMotion.pulse)
 
+    /// Plain on purpose: the plain nice look and calm music, nothing that moves.
     private static let simple = VideoTemplate(
         id: "simple",
         titleEN: "Simple", titleNE: "सादा",
         symbol: "🎬",
         blurbEN: "No words, just calm music", blurbNE: "अक्षर छैन, शान्त धुन मात्र",
         filter: FilterKind.vivid, transition: TransitionStyle.dissolve,
+        effect: EffectKind.none,
         tuneID: "calm", musicVolume: 0.3,
         openingEN: nil, openingNE: nil,
         openingStyle: TextStyle.plain,
         closingEN: nil, closingNE: nil,
         stickers: [],
         openingSoundID: nil,
-        photoSeconds: 4)
+        photoSeconds: 4,
+        wordsMotion: OverlayMotion.none, stickerMotion: OverlayMotion.none)
 }
 
 // MARK: - Putting a style on a video, and taking it off
@@ -270,8 +367,8 @@ extension VideoTemplate {
     }
 
     /// Puts this style on the video. Pure and repeatable: the same style a second time changes nothing.
-    /// It never removes, reorders or trims a clip, and it leaves alone what she chose herself: a look on
-    /// a clip, her own music, her own words, stickers and sounds.
+    /// It never removes, reorders or trims a clip, and it leaves alone what she chose herself: a look or
+    /// a moving effect on a clip, her own music, her own words, stickers and sounds.
     func apply(to project: inout Project) {
         let earlier: VideoTemplate? = VideoTemplate.inUse(by: project)
 
@@ -289,9 +386,10 @@ extension VideoTemplate {
 
         project.templateID = id
 
-        // 2. The look, and how long a photo stays. A clip keeps the look she chose herself: only a clip
-        //    with no look yet, or with the look of the earlier style, gets this one. With no earlier
-        //    style the plain nice look counts as not chosen either. The same idea for photos.
+        // 2. The look, the moving effect, and how long a photo stays. A clip keeps the look she chose
+        //    herself: only a clip with no look yet, or with the look of the earlier style, gets this one.
+        //    With no earlier style the plain nice look counts as not chosen either. The moving effect
+        //    follows the same rule (no effect yet, or the effect of the earlier style), and so do photos.
         for index in project.clips.indices {
             let look = project.clips[index].filter
             var lookIsFree = look == FilterKind.none
@@ -304,6 +402,15 @@ extension VideoTemplate {
             }
             if lookIsFree {
                 project.clips[index].filter = filter
+            }
+
+            let moving: EffectKind = project.clips[index].effect
+            var effectIsFree: Bool = moving == EffectKind.none
+            if let old = earlier, moving == old.effect {
+                effectIsFree = true
+            }
+            if effectIsFree {
+                project.clips[index].effect = effect
             }
 
             if project.clips[index].kind == ClipKind.photo {
@@ -349,6 +456,7 @@ extension VideoTemplate {
 
         // 5. Words, stickers and the sound. Their times come from the length of the video as it is now
         //    (after the blend and the photo seconds above). A short video gets the opening words only.
+        //    The words come in with the style's move and the stickers keep moving in its way.
         let total: Double = project.layout.total
         var freshOverlays: [TextOverlay] = []
         var freshSounds: [SoundEffect] = []
@@ -361,7 +469,7 @@ extension VideoTemplate {
             freshOverlays.append(TextOverlay(kind: OverlayKind.text, text: opening, style: openingStyle,
                                              size: lettersSize, x: 0.5, y: 0.5,
                                              start: 0, duration: VideoTemplate.openingSeconds,
-                                             fromTemplate: true))
+                                             fromTemplate: true, motion: wordsMotion))
         }
         if total >= VideoTemplate.shortVideoSeconds {
             if let closing = VideoTemplate.localWords(closingEN, closingNE) {
@@ -369,7 +477,7 @@ extension VideoTemplate {
                                                  size: lettersSize, x: 0.5, y: 0.5,
                                                  start: max(total - VideoTemplate.closingSeconds, 0),
                                                  duration: VideoTemplate.closingSeconds,
-                                                 fromTemplate: true))
+                                                 fromTemplate: true, motion: wordsMotion))
             }
             let places = VideoTemplate.cornerPlaces(aspect: Double(project.canvasAspect))
             for (position, emoji) in stickers.prefix(2).enumerated() {
@@ -380,7 +488,7 @@ extension VideoTemplate {
                                                  size: VideoTemplate.stickerSize,
                                                  x: place.x, y: place.y,
                                                  start: 0, duration: nil,
-                                                 fromTemplate: true))
+                                                 fromTemplate: true, motion: stickerMotion))
             }
             if let soundID = openingSoundID, BuiltInSounds.sound(id: soundID) != nil {
                 freshSounds.append(SoundEffect(soundID: soundID, start: 0, volume: loudness, fromTemplate: true))
@@ -409,9 +517,9 @@ extension VideoTemplate {
         project.soundEffects.insert(contentsOf: freshSounds, at: min(soundSlot, project.soundEffects.count))
     }
 
-    /// Takes the style off the video: its words, stickers and sound, and also its look, its blend, its
-    /// photo seconds and its tune wherever they are still the way the style set them. What she changed
-    /// since stays. Clears `templateID`.
+    /// Takes the style off the video: its words, stickers and sound, and also its look, its moving
+    /// effect, its blend, its photo seconds and its tune wherever they are still the way the style set
+    /// them. What she changed since stays. Clears `templateID`.
     static func removeTemplate(from project: inout Project) {
         let earlier: VideoTemplate? = VideoTemplate.inUse(by: project)
         project.overlays.removeAll(where: { $0.fromTemplate })
@@ -422,6 +530,9 @@ extension VideoTemplate {
         for index in project.clips.indices {
             if style.filter != FilterKind.none && project.clips[index].filter == style.filter {
                 project.clips[index].filter = FilterKind.none
+            }
+            if style.effect != EffectKind.none && project.clips[index].effect == style.effect {
+                project.clips[index].effect = EffectKind.none
             }
             if project.clips[index].kind == ClipKind.photo
                 && VideoTemplate.same(project.clips[index].photoDuration, style.photoSeconds) {

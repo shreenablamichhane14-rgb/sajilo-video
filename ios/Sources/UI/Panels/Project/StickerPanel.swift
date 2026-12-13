@@ -1,6 +1,8 @@
 import SwiftUI
 
-// The "Sticker" panel: one big emoji placed on the video.
+// The "Sticker" panel: one big emoji placed on the video. Since 1.6 a sticker can move: the row
+// "How it moves" (`OverlayMotionRow`, in TextPanel.swift) is the same as for a text. A new sticker
+// stands still.
 
 private enum StickerPanelCatalog {
     static let all: [String] = [
@@ -83,6 +85,8 @@ struct StickerPanel: View {
                     changeSize(by: 1.2, for: sticker.id)
                 }
             }
+
+            OverlayMotionRow(vm: vm, overlayID: sticker.id, idPrefix: "sticker")
 
             OverlayWhenRow(vm: vm, overlayID: sticker.id, idPrefix: "sticker")
 
@@ -187,7 +191,8 @@ struct StickerPanel: View {
     private func choose(_ item: TextOverlay) {
         vm.selectedOverlayID = item.id
         if !item.isVisible(at: vm.currentTime, total: vm.duration) {
-            vm.seek(to: item.start + 0.05)
+            // Just after it appears (a sticker that comes in with a move: once it stands at its place).
+            vm.seek(to: OverlayMotionPreview.showMoment(for: item, total: vm.duration))
         }
     }
 

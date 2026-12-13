@@ -1,7 +1,8 @@
 import SwiftUI
 
-// The "Text" panel: words on the video. Also holds two small pieces the other
-// whole-video panels share (a section label and the "Whole video / Only this clip" row).
+// The "Text" panel: words on the video. Also holds the small pieces the other
+// whole-video panels share: a section label, the "Whole video / Only this clip" row and,
+// since 1.6, the "How it moves" row of a text or a sticker.
 
 /// A quiet label above a group of controls.
 struct ProjectPanelLabel: View {
@@ -61,6 +62,180 @@ struct OverlayWhenRow: View {
             overlay.start = start
             overlay.duration = length
         }
+    }
+}
+
+// MARK: - How it moves (texts and stickers, since 1.6)
+
+/// The everyday name of a move.
+private func overlayMotionName(_ motion: OverlayMotion) -> String {
+    switch motion {
+    case .none: return T("Stays still", "स्थिर")
+    case .pop: return T("Pops in", "फुत्त आउने")
+    case .rise: return T("Comes up", "तलबाट आउने")
+    case .drop: return T("Comes down", "माथिबाट आउने")
+    case .float: return T("Floats", "तैरिने")
+    case .pulse: return T("Beats", "धड्कने")
+    case .swing: return T("Swings", "हल्लिने")
+    }
+}
+
+/// A small sign that goes with the name of a move.
+private func overlayMotionIcon(_ motion: OverlayMotion) -> String {
+    switch motion {
+    case .none: return "pin.fill"
+    case .pop: return "arrow.up.left.and.arrow.down.right"
+    case .rise: return "arrow.up"
+    case .drop: return "arrow.down"
+    case .float: return "cloud.fill"
+    case .pulse: return "heart.fill"
+    case .swing: return "arrow.left.arrow.right"
+    }
+}
+
+/// One choice of "How it moves": a sign with the name of the move under it. The one in use has an
+/// orange border and orange words, like the text style in use.
+private struct OverlayMotionTile: View {
+    let motion: OverlayMotion
+    let isSelected: Bool
+    let id: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: {
+            Haptics.tap()
+            action()
+        }) {
+            VStack(spacing: 6) {
+                Image(systemName: overlayMotionIcon(motion))
+                    .font(.system(size: 28, weight: .semibold))
+                    .frame(height: 34)
+                Text(overlayMotionName(motion))
+                    .font(Theme.toolFont)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.7)
+            }
+            .foregroundColor(isSelected ? Theme.accent : Theme.text)
+            .padding(6)
+            .frame(width: 112, height: 96)
+            .background(Theme.cardHi)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(isSelected ? Theme.accent : Color.clear, lineWidth: 3)
+            )
+        }
+        .buttonStyle(PressScaleStyle())
+        .accessibilityIdentifier(id)
+    }
+}
+
+/// "How it moves" for one text or sticker: one choice for every `OverlayMotion`, in a row that scrolls
+/// sideways like the row of text styles (seven choices do not fit a small screen). A tap writes the
+/// move into the project and plays about three seconds from where the text appears, so she sees it.
+struct OverlayMotionRow: View {
+    @ObservedObject var vm: EditorViewModel
+    let overlayID: UUID
+    let idPrefix: String
+
+    private var inUse: OverlayMotion {
+        guard let overlay = vm.project.overlays.first(where: { $0.id == overlayID }) else {
+            return OverlayMotion.none
+        }
+        return overlay.motion
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ProjectPanelLabel(T("How it moves", "कसरी चल्ने"))
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(OverlayMotion.allCases) { motion in
+                            OverlayMotionTile(motion: motion,
+                                              isSelected: inUse == motion,
+                                              id: idPrefix + ".motion." + motion.rawValue) {
+                                choose(motion)
+                            }
+                            .id(motion.rawValue)
+                        }
+                    }
+                    .padding(.vertical, 3)
+                    .padding(.horizontal, 2)
+                }
+                .onAppear {
+                    // A row that comes up starts at its first choice, "Stays still": nothing to bring
+                    // into view for a text or sticker that does not move (every new one).
+                    if inUse != OverlayMotion.none {
+                        showInUse(with: proxy)
+                    }
+                }
+                .onChange(of: overlayID) { _ in
+                    showInUse(with: proxy)
+                }
+            }
+        }
+    }
+
+    /// Brings the choice in use into view when the row comes up or another text is chosen: it may lie
+    /// to the right of what the row shows, and its border is the only sign of which move is on.
+    private func showInUse(with proxy: ScrollViewProxy) {
+        let wanted: String = inUse.rawValue
+        Task { @MainActor in
+            proxy.scrollTo(wanted, anchor: UnitPoint.center)
+        }
+    }
+
+    /// A tap on the choice that is already in use changes nothing and shows the move once more.
+    private func choose(_ motion: OverlayMotion) {
+        let id: UUID = overlayID
+        vm.updateOverlay(id) { overlay in
+            overlay.motion = motion
+        }
+        OverlayMotionPreview.play(id, vm: vm)
+    }
+}
+
+/// Shows her a move right after she chose it, and knows the moment at which a moving text stands at
+/// its place.
+enum OverlayMotionPreview {
+    /// Plays about three seconds of the video from where the text or sticker appears:
+    /// `vm.play(from: overlay.start, to: min(overlay.start + 3, vm.duration))`. The play waits until the
+    /// preview holds the change (a moment, a few seconds at most): played at once, the old picture would
+    /// still run while a move that comes in is already over. When she has gone on to something else by
+    /// then, nothing is played.
+    @MainActor
+    static func play(_ overlayID: UUID, vm: EditorViewModel) {
+        guard let asked = vm.project.overlays.first(where: { $0.id == overlayID }) else { return }
+        let toolWhenAsked: EditorTool? = vm.activeTool
+        vm.pause()
+        vm.seek(to: asked.start)
+        Task { @MainActor in
+            var tries = 0
+            while vm.isBuilding && tries < 100 {
+                try? await Task.sleep(nanoseconds: 50_000_000)
+                tries += 1
+            }
+            guard !vm.isPlaying, vm.activeTool == toolWhenAsked, vm.selectedOverlayID == overlayID else { return }
+            guard let overlay = vm.project.overlays.first(where: { $0.id == overlayID }) else { return }
+            let from: Double = overlay.start
+            let to: Double = min(overlay.start + 3, vm.duration)
+            guard to > from + 0.05 else { return }
+            vm.play(from: from, to: to)
+        }
+    }
+
+    /// The moment to jump to so that a text or sticker that is not on screen shows: just after it
+    /// appears, as before 1.6, and for one that comes in with a move, once it stands at its place
+    /// (a text that is still on its way up would look lost and faint).
+    static func showMoment(for overlay: TextOverlay, total: Double) -> Double {
+        let soon: Double = overlay.start + 0.05
+        let entrance: Double = OverlayRenderer.entranceSeconds(for: overlay.motion)
+        if entrance <= 0 { return soon }
+        let arrived: Double = overlay.start + entrance + 0.05
+        let lastGood: Double = overlay.end(total: total) - 0.25
+        return max(soon, min(arrived, lastGood))
     }
 }
 
@@ -189,6 +364,8 @@ struct TextPanel: View {
                     .padding(.horizontal, 2)
                 }
             }
+
+            OverlayMotionRow(vm: vm, overlayID: overlay.id, idPrefix: "text")
 
             VStack(alignment: .leading, spacing: 8) {
                 ProjectPanelLabel(T("Where", "कहाँ राख्ने"))
@@ -384,7 +561,8 @@ struct TextPanel: View {
         finishEditing()
         vm.selectedOverlayID = item.id
         if !item.isVisible(at: vm.currentTime, total: vm.duration) {
-            vm.seek(to: item.start + 0.05)
+            // Just after it appears (a text that comes in with a move: once it stands at its place).
+            vm.seek(to: OverlayMotionPreview.showMoment(for: item, total: vm.duration))
         }
     }
 

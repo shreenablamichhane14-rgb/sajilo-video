@@ -10,11 +10,54 @@ enum ClipKind: String, Codable { case video, photo }
 
 enum FilterKind: String, Codable, CaseIterable, Identifiable {
     case none, vivid, bright, warm, cool, vintage, sepia, mono, noir, fade, chrome
+    // Since 1.6: colour grades worked out in code (`LookGrades`), each with a character of its own.
+    case cinema, golden, sunset, rose, pastel, forest, moonlight, film, drama, dream, festive, retro
     var id: String { rawValue }
 }
 
 enum TransitionStyle: String, Codable, CaseIterable, Identifiable {
     case none, dissolve, fadeBlack, slide
+    // Since 1.6: a flash of white light, and the picture coming closer.
+    case flash, zoom
+    var id: String { rawValue }
+}
+
+/// A moving effect on one clip (since 1.6). Drawn by `EffectRenderer`.
+enum EffectKind: String, Codable, CaseIterable, Identifiable {
+    case none
+    // Things that move over the picture (`EffectParticles`).
+    case sparkles, hearts, confetti, petals, snow, bokeh, balloons, fireworks, bubbles, butterflies
+    // The picture itself changes.
+    case lightLeak, glow, oldFilm, vhs, pulse, slowZoom, comic, cinemaBars
+    var id: String { rawValue }
+
+    /// True for the effects that are things moving over the picture.
+    var hasParticles: Bool {
+        switch self {
+        case .sparkles, .hearts, .confetti, .petals, .snow, .bokeh, .balloons, .fireworks, .bubbles, .butterflies:
+            return true
+        case .none, .lightLeak, .glow, .oldFilm, .vhs, .pulse, .slowZoom, .comic, .cinemaBars:
+            return false
+        }
+    }
+}
+
+/// How a text or a sticker moves (since 1.6). Worked out by `RenderOverlay.placed(at:)`.
+enum OverlayMotion: String, Codable, CaseIterable, Identifiable {
+    case none
+    // Comes in once: grows with a small bounce, rises from below, drops from above.
+    case pop, rise, drop
+    // Moves for as long as it shows: bobs gently, beats like a heart, swings from side to side.
+    case float, pulse, swing
+    var id: String { rawValue }
+}
+
+/// What a green-screen clip makes see-through (since 1.6).
+enum ChromaMode: String, Codable, CaseIterable, Identifiable {
+    /// One plain colour: a green cloth, a blue wall.
+    case color
+    /// Everything but the people in the picture. No cloth is needed.
+    case person
     var id: String { rawValue }
 }
 
@@ -61,6 +104,9 @@ enum ExportQuality: String, Codable, CaseIterable, Identifiable {
 /// The plain colour shown behind a green-screen clip when no photo or video was chosen for it.
 enum ChromaBackdropColor: String, Codable, CaseIterable, Identifiable {
     case black, white, blue, pink
+    // Since 1.6: ready-made pictures drawn in code (`ChromaBackdropArt`), and `blur`: the clip's own
+    // picture, blurred (the room behind a person who was cut out without a cloth).
+    case sky, sunset, studio, stage, garden, blur
     var id: String { rawValue }
 }
 
@@ -110,6 +156,10 @@ struct Clip: Codable, Identifiable, Equatable {
     var fill: Bool
     /// Green screen: when set, one plain colour of this clip is see-through. nil = off.
     var chroma: ChromaKey?
+    /// How strong the look (`filter`) is: 0 = not at all, 1 = fully. Since 1.6.
+    var filterStrength: Double
+    /// A moving effect over this clip. Since 1.6.
+    var effect: EffectKind
 
     static let minPlayDuration = 0.3
     static let maxPhotoDuration = 60.0
@@ -137,6 +187,8 @@ struct Clip: Codable, Identifiable, Equatable {
         self.mirrored = false
         self.fill = false
         self.chroma = nil
+        self.filterStrength = 1
+        self.effect = .none
     }
 
     init(from decoder: Decoder) throws {
@@ -163,6 +215,8 @@ struct Clip: Codable, Identifiable, Equatable {
         mirrored = c.value(.mirrored, false)
         fill = c.value(.fill, false)
         chroma = try? c.decodeIfPresent(ChromaKey.self, forKey: .chroma)
+        filterStrength = c.value(.filterStrength, 1)
+        effect = c.value(.effect, EffectKind.none)
     }
 
     /// Seconds this clip plays in the finished video.
@@ -198,17 +252,25 @@ struct ChromaKey: Codable, Equatable {
     var backdropFileName: String?
     var backdropIsVideo: Bool
     var backdropColor: ChromaBackdropColor
+    /// What is made see-through: one plain colour, or everything but the people. Since 1.6.
+    var mode: ChromaMode
+    /// How far the edge of what stays is trimmed and softened: 0 = not at all, 1 = a lot. Since 1.6.
+    var edge: Double
 
     static let greenHue = 0.33
     static let blueHue = 0.62
+    static let defaultEdge = 0.3
 
     init(hue: Double = ChromaKey.greenHue, strength: Double = 0.5, backdropFileName: String? = nil,
-         backdropIsVideo: Bool = false, backdropColor: ChromaBackdropColor = .black) {
+         backdropIsVideo: Bool = false, backdropColor: ChromaBackdropColor = .black,
+         mode: ChromaMode = .color, edge: Double = ChromaKey.defaultEdge) {
         self.hue = hue
         self.strength = strength
         self.backdropFileName = backdropFileName
         self.backdropIsVideo = backdropIsVideo
         self.backdropColor = backdropColor
+        self.mode = mode
+        self.edge = edge
     }
 
     init(from decoder: Decoder) throws {
@@ -218,6 +280,8 @@ struct ChromaKey: Codable, Equatable {
         backdropFileName = try? c.decodeIfPresent(String.self, forKey: .backdropFileName)
         backdropIsVideo = c.value(.backdropIsVideo, false)
         backdropColor = c.value(.backdropColor, ChromaBackdropColor.black)
+        mode = c.value(.mode, ChromaMode.color)
+        edge = c.value(.edge, ChromaKey.defaultEdge)
     }
 }
 
@@ -240,10 +304,12 @@ struct TextOverlay: Codable, Identifiable, Equatable {
     var duration: Double?
     /// True when a ready-made template put it there (so another template can replace it).
     var fromTemplate: Bool
+    /// How it moves: comes in with a bounce, bobs gently ... Since 1.6.
+    var motion: OverlayMotion
 
     init(id: UUID = UUID(), kind: OverlayKind = .text, text: String, style: TextStyle = .plain,
          size: Double = 0.07, x: Double = 0.5, y: Double = 0.82, start: Double = 0, duration: Double? = nil,
-         fromTemplate: Bool = false) {
+         fromTemplate: Bool = false, motion: OverlayMotion = .none) {
         self.id = id
         self.kind = kind
         self.text = text
@@ -254,6 +320,7 @@ struct TextOverlay: Codable, Identifiable, Equatable {
         self.start = start
         self.duration = duration
         self.fromTemplate = fromTemplate
+        self.motion = motion
     }
 
     init(from decoder: Decoder) throws {
@@ -268,6 +335,7 @@ struct TextOverlay: Codable, Identifiable, Equatable {
         start = c.value(.start, 0)
         duration = try? c.decodeIfPresent(Double.self, forKey: .duration)
         fromTemplate = c.value(.fromTemplate, false)
+        motion = c.value(.motion, OverlayMotion.none)
     }
 
     func end(total: Double) -> Double {
@@ -293,15 +361,24 @@ struct MusicTrack: Codable, Equatable {
     var startOffset: Double
     /// Start again when the song ends before the video does.
     var loops: Bool
+    /// Seconds over which the song comes in at the start of the video. 0 = at once. Since 1.6.
+    var fadeIn: Double
+    /// Seconds over which the song goes out at the end of the video. Since 1.6 (1.5 before, always).
+    var fadeOut: Double
+
+    static let defaultFadeOut = 1.5
 
     init(builtInID: String? = nil, fileName: String? = nil, title: String, volume: Double = 0.45,
-         startOffset: Double = 0, loops: Bool = true) {
+         startOffset: Double = 0, loops: Bool = true, fadeIn: Double = 0,
+         fadeOut: Double = MusicTrack.defaultFadeOut) {
         self.builtInID = builtInID
         self.fileName = fileName
         self.title = title
         self.volume = volume
         self.startOffset = startOffset
         self.loops = loops
+        self.fadeIn = fadeIn
+        self.fadeOut = fadeOut
     }
 
     init(from decoder: Decoder) throws {
@@ -312,6 +389,8 @@ struct MusicTrack: Codable, Equatable {
         volume = c.value(.volume, 0.45)
         startOffset = c.value(.startOffset, 0)
         loops = c.value(.loops, true)
+        fadeIn = c.value(.fadeIn, 0)
+        fadeOut = c.value(.fadeOut, MusicTrack.defaultFadeOut)
     }
 }
 
@@ -444,6 +523,10 @@ struct Project: Codable, Identifiable, Equatable {
     var startOfferDone: Bool
     /// True only for the project the automated test makes for itself. Such a project is never shown in normal use.
     var isSample: Bool
+    /// The polish engine (`PolishRenderer`): every clip is measured once, a dark, hazy or dull one is
+    /// corrected and every frame is sharpened a little. Off for videos made before 1.6, so they look as
+    /// they did; the app switches it on for a new video (`ProjectStore.createProject`). Since 1.6.
+    var polish: Bool
 
     init(id: UUID = UUID(), name: String) {
         self.id = id
@@ -461,6 +544,7 @@ struct Project: Codable, Identifiable, Equatable {
         self.templateID = nil
         self.startOfferDone = false
         self.isSample = false
+        self.polish = false
     }
 
     init(from decoder: Decoder) throws {
@@ -480,6 +564,7 @@ struct Project: Codable, Identifiable, Equatable {
         templateID = try? c.decodeIfPresent(String.self, forKey: .templateID)
         startOfferDone = c.value(.startOfferDone, true)
         isSample = c.value(.isSample, false)
+        polish = c.value(.polish, false)
     }
 
     /// width / height of the finished picture.

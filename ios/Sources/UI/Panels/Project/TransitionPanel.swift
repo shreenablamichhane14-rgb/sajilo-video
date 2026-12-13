@@ -60,6 +60,8 @@ struct TransitionPanel: View {
         case .dissolve: return T("Soft fade", "बिस्तारै मिसिने")
         case .fadeBlack: return T("Through black", "कालो हुँदै")
         case .slide: return T("Slide", "सर्दै आउने")
+        case .flash: return T("Flash of light", "उज्यालो झिल्को")
+        case .zoom: return T("Coming closer", "नजिक आउँदै")
         }
     }
 
@@ -69,6 +71,8 @@ struct TransitionPanel: View {
         case .dissolve: return T("One melts gently into the next", "एउटा बिस्तारै अर्कोमा मिसिन्छ")
         case .fadeBlack: return T("Goes dark for a moment in between", "बीचमा एकछिन अँध्यारो हुन्छ")
         case .slide: return T("The next clip pushes in from the side", "अर्को टुक्रा छेउबाट आउँछ")
+        case .flash: return T("A flash of white light in between, like a camera", "बीचमा क्यामेराको जस्तो सेतो उज्यालो झिलिक्क हुन्छ")
+        case .zoom: return T("The picture comes closer and the next clip appears", "तस्बिर नजिक आउँछ र अर्को टुक्रा देखिन्छ")
         }
     }
 
@@ -78,6 +82,8 @@ struct TransitionPanel: View {
         case .dissolve: return "circle.lefthalf.filled"
         case .fadeBlack: return "circle.fill"
         case .slide: return "arrow.left"
+        case .flash: return "sun.max.fill"
+        case .zoom: return "plus.magnifyingglass"
         }
     }
 

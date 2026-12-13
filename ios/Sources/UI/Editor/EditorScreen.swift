@@ -39,10 +39,10 @@ struct EditorScreen: View {
     private static let stripWithPanelMinHeight: CGFloat = 760
     /// The tools that change one clip: with one of them open she must see which clip it is.
     private static let clipTools: [EditorTool] = [
-        .trim, .split, .speed, .filter, .volume, .adjust, .rotate, .greenScreen, .arrange
+        .trim, .split, .speed, .filter, .visual, .volume, .adjust, .rotate, .greenScreen, .arrange
     ]
     /// The tools where she judges the picture itself. Their panels scroll, so they can give room to a tall video.
-    private static let pictureTools: [EditorTool] = [.adjust, .rotate, .greenScreen]
+    private static let pictureTools: [EditorTool] = [.adjust, .rotate, .greenScreen, .filter, .visual]
 
     var body: some View {
         ZStack {
