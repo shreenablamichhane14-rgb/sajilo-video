@@ -134,6 +134,11 @@ CI runners, as measured:
   PASSED there in 607 s with all 63 pictures (10 minutes; 17 on the CI simulator). `tools/phone_test.py`
   had counted the skipped hands test as a failure; it now counts skipped cases apart. Her phone shows
   larger text than the simulator, so "Save video" stands on two lines there, still readable.
+  CI run 49115337573 (`a7b2c9d`): 187 unit tests and the walk-through passed, and the artifact now holds
+  221 pictures, among them `gallery-look-*` (every look), `gallery-effect-*`, `gallery-green-*` and
+  `gallery-polish-*` (off and on). Looked at by eye that evening: each look is its own grade; the polish
+  brightens a dark clip, clears a hazy one and leaves a good one as it is; the effects and backdrops draw
+  as meant. Comic is a heavy stylisation (colour areas become outlined white): fine for a comic effect.
 - 2026-12-12, afternoon: the renewal now starts by itself. A Shortcuts automation (Charger, connected and
   disconnected, Run Immediately, "Refresh All Apps") renewed both apps when the cable was pulled, and again
   with the phone locked and the cable out (5.7 s); a start of SideStore from nothing on replug took 15.3 s.
