@@ -77,7 +77,14 @@ final class SmokeUITests: XCTestCase {
         let frame = element.frame
         guard frame.width > 1, frame.height > 1 else { return false }
         let screen = app.frame
-        var right = screen.maxX - 4
+        let right = rowRightEdge(rowPrefix)
+        return frame.midX > screen.minX + 4 && frame.midX < right
+            && frame.midY > screen.minY + 4 && frame.midY < screen.maxY - 4
+    }
+
+    /// The right end of what shows of a row: the tool row ends at "More", the film strip at "Add".
+    private func rowRightEdge(_ rowPrefix: String?) -> CGFloat {
+        var right = app.frame.maxX - 4
         if rowPrefix == "tool." {
             let more = el("tool.more")
             if more.exists, more.frame.width > 1 { right = more.frame.minX - 4 }
@@ -85,8 +92,7 @@ final class SmokeUITests: XCTestCase {
             let add = el("editor.add")
             if add.exists, add.frame.width > 1 { right = add.frame.minX - 4 }
         }
-        return frame.midX > screen.minX + 4 && frame.midX < right
-            && frame.midY > screen.minY + 4 && frame.midY < screen.maxY - 4
+        return right
     }
 
     /// Waits for a control that the app cannot work without. A miss is a failure and a screenshot.
@@ -118,28 +124,30 @@ final class SmokeUITests: XCTestCase {
     }
 
     /// Scrolls a horizontal row (the tool row "tool." or the film strip "clip.") until the control shows.
+    /// Each drag starts inside what shows, on the side the row moves away from, so it stays on the screen
+    /// all the way. Started on the leftmost button and pushed left, a drag left the screen at once and the
+    /// row hardly moved (CI run 49120812476: a walk that went straight to a tool far down the row).
     private func reveal(_ id: String, rowPrefix: String) {
         let target = el(id)
         var tries = 0
         while tries < 18 && !isOnScreen(target, rowPrefix: rowPrefix) {
-            let row = app.descendants(matching: .any)
-                .matching(NSPredicate(format: "identifier BEGINSWITH %@", rowPrefix))
-            var anchor: XCUIElement?
-            let count = min(row.count, 30)
-            var index = 0
-            while index < count {
-                let candidate = row.element(boundBy: index)
-                if candidate.identifier != "tool.more", isOnScreen(candidate, rowPrefix: rowPrefix) {
-                    anchor = candidate
-                    break
-                }
-                index += 1
+            let rowY: CGFloat
+            if target.exists {
+                rowY = target.frame.midY
+            } else {
+                let first = app.descendants(matching: .any)
+                    .matching(NSPredicate(format: "identifier BEGINSWITH %@", rowPrefix)).firstMatch
+                guard first.exists else { break }
+                rowY = first.frame.midY
             }
-            guard let hold = anchor else { break }
+            let left = app.frame.minX + 4
+            let right = rowRightEdge(rowPrefix)
             // The control is to the left of what shows: pull the row to the right. Otherwise push it left.
-            let pullRight = target.exists && target.frame.midX < app.frame.minX + 4
-            let start = hold.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            let end = start.withOffset(CGVector(dx: pullRight ? 170 : -170, dy: 0))
+            let pullRight = target.exists && target.frame.midX < left
+            let distance = min(CGFloat(170), max(CGFloat(60), right - left - 110))
+            let origin = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+            let start = origin.withOffset(CGVector(dx: pullRight ? left + 50 : right - 50, dy: rowY))
+            let end = start.withOffset(CGVector(dx: pullRight ? distance : -distance, dy: 0))
             // Slow and held at the end: a row that is still gliding swallows the next tap.
             start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
             Thread.sleep(forTimeInterval: 0.6)
@@ -329,6 +337,14 @@ final class SmokeUITests: XCTestCase {
             return false
         }
         reveal("tool." + tool, rowPrefix: "tool.")
+        // Should the drags not bring it into view: the row's own More button moves it three tools on per
+        // press and starts again after the end, so every tool comes into view within a round.
+        var presses = 0
+        while presses < 16 && !isOnScreen(el("tool." + tool), rowPrefix: "tool.") && el("tool.more").exists {
+            el("tool.more").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            Thread.sleep(forTimeInterval: 0.8)
+            presses += 1
+        }
         Thread.sleep(forTimeInterval: 0.4)
         guard tap("tool." + tool, rowPrefix: "tool.", file: file, line: line) else { return false }
         guard el("panel.done").waitForExistence(timeout: 10) else {

@@ -81,6 +81,12 @@ There is no Swift compiler on the maintainer's PC: CI is the compiler. The repo 
 3. More walk-throughs: `gh workflow run ios-build -f tests=true -f test_runner=macos-26-intel -f ui_language=ne`
    (`ui_language` is `en` or `ne`). The concurrency group is the branch plus runner plus language, with
    cancel-in-progress: a second dispatch with the same runner and language cancels the first.
+   A part of the walk-through only: `-f walk=visual,greenScreen` opens only those tools (the names in
+   `wants(_:)` of `ios/UITests/SmokeUITests.swift`); the start (Home, editor, the offer) and the end
+   (undo, redo, save, Home) always run. `walk=base` opens no tool, `walk=none` runs the unit tests only.
+   On the phone the same with `tools/phone_test.py --walk visual,greenScreen`. A push to `main` always
+   walks everything. The maintainer's laptop has a private tool that does build, install and this short
+   walk in one command (see `CLAUDE.local.md`).
 4. Install. On a phone that renews itself (SideStore, Known Issue 1) a new build goes in through SideStore:
    copy the IPA into SideStore's folder and choose it under My Apps > +, or use iloader's "Import IPA" on the
    PC. On any other phone `python tools/sideload.py --ipa build_artifacts/<run>/SajiloVideo-ipa/SajiloVideo.ipa`
@@ -97,8 +103,9 @@ There is no Swift compiler on the maintainer's PC: CI is the compiler. The repo 
 
 CI runners, as measured:
 - `build` on `macos-26-intel` starts at once and takes 1.5 to 5.5 minutes.
-- `test` on `macos-latest` (Apple silicon) is fast (unit tests under a minute, the whole job 12 to 15 minutes)
-  but sometimes waits for a free runner.
+- `test` on `macos-latest` (Apple silicon) is fast (unit tests under a minute, the whole job 12 to 15 minutes
+  up to 1.5) but sometimes waits for a free runner. Since 1.6 its test step takes 28 to 33 minutes with the
+  whole walk-through (runs 49110183329, 49115337573), after 3 minutes to start a simulator.
 - `test` on `macos-26-intel` starts at once but is about three times slower (the walk-through alone 20 minutes).
 
 ## Rules for every future update
