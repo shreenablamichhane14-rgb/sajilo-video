@@ -228,13 +228,17 @@ def pull_shots(runner: str, dest: Path) -> int:
     return len(list(dest.rglob("*.png"))) if dest.exists() else 0
 
 
-def verdict(log: Path) -> tuple[int, int, list[str]]:
+def verdict(log: Path) -> tuple[int, int, int, list[str]]:
+    """Passed, skipped and failed test cases, and the failure lines. A skipped case is no failure: the hands
+    test (HandsUITests) is in every runner and skips itself unless it was started with HANDS=1."""
     text = log.read_text(encoding="utf-8", errors="replace") if log.exists() else ""
     finished = re.findall(r"^\[case\]\s+finish\s+(\S+)\s+status=(\S+)", text, re.M)
-    passed = sum(1 for _, status in finished if "pass" in status.lower())
-    failed = sum(1 for _, status in finished if "pass" not in status.lower())
+    statuses = [status.lower() for _, status in finished]
+    passed = sum(1 for status in statuses if "pass" in status)
+    skipped = sum(1 for status in statuses if "skip" in status)
+    failed = len(statuses) - passed - skipped
     problems = [clean(line)[-260:] for line in re.findall(r"^\[case\]\s+FAIL.*$", text, re.M)]
-    return passed, failed, problems[:40]
+    return passed, skipped, failed, problems[:40]
 
 
 def main() -> int:
@@ -298,9 +302,9 @@ def main() -> int:
             tunnel.kill()
 
     got = pull_shots(runner, dest / "shots")
-    passed, failed, problems = verdict(log)
+    passed, skipped, failed, problems = verdict(log)
     print(f"screenshots: {got} pulled into {dest / 'shots'}")
-    print(f"test cases passed: {passed}, failed: {failed}")
+    print(f"test cases passed: {passed}, skipped: {skipped}, failed: {failed}")
     for line in problems:
         print("  problem:", line)
     if failed or (passed == 0 and not args.shots_only):

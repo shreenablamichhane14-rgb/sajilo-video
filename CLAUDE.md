@@ -14,7 +14,7 @@ ids or home paths in any committed file, and never commit `build_artifacts/` (it
 
 ## Current State (2026-12-13)
 - Version 1.6 (build 8) on `main` since 2026-12-13: CI run 49110183329 passed all 187 unit tests and the
-  walk-through (English; Nepali passed on build 7, run 49109174023). Build 7 is on her phone since 18:12. The history from 1.0 is under "Recent Changes".
+  walk-through (English; Nepali passed on build 7, run 49109174023). Build 8 is on her phone since 2026-12-13 19:09 (iloader "Import IPA", in place, 25 s). The history from 1.0 is under "Recent Changes".
 - New in 1.6 (his asks that day: real filters and templates "like capcut", better green screen, audio, fun
   sounds and effects, and "an engine to further polish the given video quality"): twelve real colour grades
   with a strength control (`LookGrades`, `LookRenderer`); a new Effects tool with moving effects drawn into
@@ -42,8 +42,8 @@ ids or home paths in any committed file, and never commit `build_artifacts/` (it
   (no network in tests), behaviour with long 4K HDR clips, the welcome page (the test skips it on purpose).
 - The 7-day signature: since 2026-12-12 the phone renews the app by itself through SideStore. A Shortcuts
   automation runs the renewal at every charger plug and unplug, proven that afternoon with the phone locked
-  and the cable out. Not yet seen: a renewal on a later day (Known Issue 1; the set-up is
-  `docs/RENEWAL_SETUP.md`).
+  and the cable out, and seen on a later day (2026-12-13 15:43). Since the evening of 2026-12-13 it runs
+  without the "All apps have been refreshed." card (Known Issue 1; the set-up is `docs/RENEWAL_SETUP.md`).
 
 ## Architecture / Key Files
 | Path | Purpose |
@@ -55,6 +55,9 @@ ids or home paths in any committed file, and never commit `build_artifacts/` (it
 | `ios/Sources/Core/Models.swift` | The data model (Project, Clip, TextOverlay, MusicTrack, SoundEffect, ChromaKey) and `TimelineLayout`, the one place that decides timing. Decoding is tolerant: an old project must always open |
 | `ios/Sources/Core/Templates.swift`, `BuiltInMusicCatalog.swift`, `BuiltInSoundCatalog.swift` | Templates and the lists of bundled tunes and sounds |
 | `ios/Sources/Engine/` | `CompositionBuilder` (project to AVComposition + instructions + audio mix; keeps opened files between builds), `FrameCompositor` (the custom video compositor: one render path for preview and export), `LookRenderer`, `OverlayRenderer` (drawn texts are kept between builds), `ChromaKeyRenderer`, `VideoExporter` (`export`, and `shrink` for the smaller copy), `MediaProbe`, `Thumbnailer` (stills, and the covers kept beside each project), `AutoDirector` |
+| `ios/Sources/Engine/LookGrades.swift`, `EffectRenderer.swift`, `EffectParticles.swift`, `PersonCutout.swift`, `ChromaBackdropArt.swift`, `PolishRenderer.swift` | New in 1.6 (`docs/CONTRACT_16.md`): the twelve colour grades that `LookRenderer` draws, the moving effects and their particles, the person cut-out without a green screen (Vision), the drawn green-screen backgrounds, and the polish engine (measures each file once, then corrects light, haze and colour and sharpens) |
+| `ios/Sources/UI/Panels/Clip/VisualEffectsPanel.swift` | The Effects tool (1.6) |
+| `ios/UITests/HandsUITests.swift` | Taps and reads the app on command from the PC (skipped unless started with HANDS=1) |
 | `ios/Sources/App/` | `SajiloApp` (entry, router, root view, sample seeding for the UI test, the `-keepAwake` switch), `EditorViewModel` (player, undo, autosave; every change goes through `apply`; one preview build at a time, never thrown away), `AppSettings` (`T(english, nepali)`, `needsWelcome`) |
 | `ios/Sources/Store/` | `ProjectStore` (Documents/Projects/<id>/project.json + media + cover.jpg, not in the phone backup), `MusicLibrary` (downloaded songs in Caches/Music) |
 | `ios/Sources/UI/` | `Theme.swift` (the only colours, fonts and controls, `StayAwake`, `LoadingOverlay`), `Home/` (with `WelcomeView`), `Editor/` (with `StartOfferView`), `Panels/` (one file per tool), `Export/` (with `CelebrationView`) |
@@ -110,7 +113,7 @@ CI runners, as measured:
 - Plain English in docs, no em-dashes, no emojis in code comments.
 
 ## Recent Changes
-- 2026-12-13, 1.6 "real looks and effects" (branch `v16`, build 8): his asks, in his words: improve "the
+- 2026-12-13, 1.6 "real looks and effects" (build 8, on `main` as `295c935`; installed on her phone 19:09): his asks, in his words: improve "the
   chromakey, audio, sound effects features and effects more", "capcut has awesome filter/templates not just
   the booring text overlay that you call filter in the app", "an engine to further polish the given video
   quality in the end", and stop the "all apps have been refreshed" pop-up. Built by parallel agents against
@@ -123,6 +126,14 @@ CI runners, as measured:
   Also in build 8: a style now knows its look from before 1.6 (`VideoTemplate.earlierLooks`), so on her
   older videos changing or removing a style no longer leaves the old look behind. The hands test for the
   laptop (`ios/UITests/HandsUITests.swift`, skipped unless HANDS=1) came in from the `hands` branch.
+  Build 8 passed all 187 unit tests and the walk-through in CI (run 49110183329); the Nepali walk-through
+  passed on build 7 (run 49109174023). Afterwards (`a7b2c9d`): the walk-through deleted its whole pictures
+  folder at its start, which threw away the gallery pictures the unit tests had written there in the
+  same run (looks, effects, green screen, polish); now it clears only its own old `ui-` pictures.
+  On her phone the same evening: build 8 installed in place with iloader (25 s), then the walk-through
+  PASSED there in 607 s with all 63 pictures (10 minutes; 17 on the CI simulator). `tools/phone_test.py`
+  had counted the skipped hands test as a failure; it now counts skipped cases apart. Her phone shows
+  larger text than the simulator, so "Save video" stands on two lines there, still readable.
 - 2026-12-12, afternoon: the renewal now starts by itself. A Shortcuts automation (Charger, connected and
   disconnected, Run Immediately, "Refresh All Apps") renewed both apps when the cable was pulled, and again
   with the phone locked and the cable out (5.7 s); a start of SideStore from nothing on replug took 15.3 s.
@@ -246,9 +257,13 @@ CI runners, as measured:
    says it is in the gallery (Share works; any real edit saves normally).
 6. A preview build that never ends would freeze the preview until she leaves the editor (since 1.4 a build is
    not thrown away). No such build has been seen; a time limit would be the fix.
-7. Ideas not built: cutting a person out without a green screen (Vision person segmentation), automatic
+7. Ideas not built: automatic
    captions (Apple's speech recognition has no Nepali).
 8. `HelpView` credits the "More music" author in one line, not per song (each song's credit is in the JSON).
+9. Not yet seen on real material (1.6): "No cloth: the phone finds the person" has never had a real person
+   in front of it (the walk-through's video is colour bars), and the looks and the polish engine were
+   judged on the tests' pictures only, not on her own videos. Try both once on a real video. For one video
+   the polish goes off in Magic ("No, leave it as it is").
 
 ## Credentials / Config
 No API keys. The sideload Apple IDs and passwords live in `~/.env` on the maintainer's PC (keys named in `CLAUDE.local.md`), never in the repo.
