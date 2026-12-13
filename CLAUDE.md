@@ -133,7 +133,8 @@ CI runners, as measured:
   Proofs afterwards: the whole walk in Nepali on `0ba916b` passed (run 49125645987: 187 unit tests, the
   walk-through 1011 s); `walk=base` on `ac3ea8f` passed (run 49127931329: 187 unit tests, the walk-through
   181 s, Help opened at the first tap). So a change to one tool is checked in about 3 minutes of
-  walk-through instead of 17. Merged into `main`, where the push walks everything.
+  walk-through instead of 17. Merged into `main` (`6150da6`); its full run passed (run 49130006366:
+  187 unit tests, the whole walk-through 965 s, 31 minutes in all).
 - 2026-12-13, 1.6 "real looks and effects" (build 8, on `main` as `295c935`; installed on her phone 19:09): his asks, in his words: improve "the
   chromakey, audio, sound effects features and effects more", "capcut has awesome filter/templates not just
   the booring text overlay that you call filter in the app", "an engine to further polish the given video
