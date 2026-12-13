@@ -6,12 +6,13 @@ PC), which took a morning because the route was found on the way. With this page
 minutes: five on the PC, ten with the phone's owner, five for the proof.
 
 ## Status
-| Part | State on 2026-12-12 |
+| Part | State |
 |---|---|
-| Steps 1 to 6: SideStore signs, installs and renews on the phone, cable out | Proven (see "The proof") |
-| Step 7: the automation renews with the phone locked and the cable out | Proven (see "The proof") |
+| Steps 1 to 6: SideStore signs, installs and renews on the phone, cable out | Proven 2026-12-12 (see "The proof") |
+| Step 7: the automation renews with the phone locked and the cable out | Proven 2026-12-12 (see "The proof") |
 | Step 8: WireGuard switches itself on | Set: WireGuard's first page shows "On-Demand" under the tunnel |
-| A renewal on a later day with nobody touching the phone | Not yet seen |
+| A renewal on a later day with nobody pressing anything | Seen 2026-12-13: the charger automation renewed both apps at 15:43 (SideStore's log, 4.6 s). One try earlier that day failed with "The network connection was lost", as allowed for |
+| Step 9: no card "All apps have been refreshed." after each renewal | Done 2026-12-13 (see "Step 9") |
 | What happens to the old signing profiles (one is left behind per app at every renewal) | Not known: see "Old profiles" |
 
 ## Say this to the owner first
@@ -116,6 +117,28 @@ Give the steps one block at a time, as the last thing in the message, and read t
    only carries the address 10.7.0.1, so nothing else on the phone goes through it. Only one VPN can be
    on at a time on an iPhone: another VPN app would switch it off.
 
+## Step 9: no card after each renewal (needs the PC once)
+After every renewal Shortcuts put a card at the top of the screen, "All apps have been refreshed.", with a
+big Done button, and it stayed there until someone tapped Done. It is not a notification (Notification
+Center holds none, and the automation's "Notify When Run" was already off). It is the action's own answer,
+which Shortcuts shows because the action's "Show When Run" is on by default, and iOS 26.6's editor shows
+no switch for it. The way that worked on 2026-12-13, phone on the cable, developer tunnel open:
+1. Shortcuts > Automation > the charger automation > the "Refresh All Apps" row > Action Options (the
+   small icon at the left of the block) > Copy.
+2. On the PC: `python ~/.claude/tools/iphone/clipboard.py param ShowWhenRun=false`.
+3. Action Options > Paste Below. The first time iOS asks "'Shortcuts' would like to paste from
+   'dtpasteboardd'": Allow Paste.
+4. Remove the upper (old) block with the remove button at its right end, then Back, then Done.
+5. Check: open the automation again, Action Options > Copy, and `clipboard.py show` must print
+   `"ShowWhenRun": false`. Leave with Back and Cancel. Then `clipboard.py clear`.
+
+The taps can be the owner's or the PC's (`~/.claude/tools/iphone/hands.py`, through the app's UI-test
+runner). The proof, 2026-12-13: a second automation "When Calculator is opened" with the changed action
+ran at 17:27:42 when Calculator started. Both apps renewed in 7.2 s (SideStore's log), a picture of the
+screen 14 s later showed no card (before the change the card had stayed until Done was tapped), and the
+system log showed no "UI presenter" being started. That test automation was deleted afterwards. A failed
+renewal still shows SideStore's own notification "Failed to Refresh Apps": that one is wanted.
+
 ## The proof (2026-12-12, times on the PC's clock)
 - 11:31 sign-in on the phone accepted, certificate taken from the bundle, no revoke question.
 - 11:33 SideStore installed the app in place: found the existing App ID, new profile, signed,
@@ -190,7 +213,9 @@ PC now and then (`python -m pymobiledevice3 provision remove <uuid>`; never the 
 | A block DIAGNOSTICS > Developer Options at the end of Settings ("Delete Database", "Clear Keychain Items") | This nightly switches it on at every start | Never tap anything there. It cannot be hidden |
 | A refresh fails when SideStore started from nothing less than three minutes after its last run | WireGuard still talks in the session of the old process and renews it after about 10 to 15 seconds; SideStore's check gives up at 10 (on 2026-12-12 it passed once with a quarter of a second to spare and failed once) | Nothing: the next try works. In daily use two triggers are hours apart |
 | The PC's watcher says "cable out" although nobody pulled it, or misses a short pull | One empty answer from the PC's USB service while other commands used the phone; slow readings | `phone.py wait-cable` counts two clean readings in a row and reads every second or two |
-| The laptop "pressed" a button and nothing happened; a setting written into the app's preferences file came back | Remote presses do not reach a sideloaded app; the phone keeps its own copy of an app's preferences | The owner taps; files go in through the app's own import |
+| The laptop "pressed" a button and nothing happened; a setting written into the app's preferences file came back | Remote presses do not reach a sideloaded app; the phone keeps its own copy of an app's preferences | The owner taps, or `hands.py` through the UI-test runner; files go in through the app's own import |
+| A test automation "When <app> is opened" does not fire | An App trigger fires only when the app starts, not when a running copy comes to the front | Go Home, end the app, open it again |
+| "'Shortcuts' would like to paste from 'dtpasteboardd'", and the PC's UI test stops answering | The PC wrote the clipboard; the alert belongs to another process and blocks the test | Allow Paste (the test can tap it when pointed at the Home screen's process) |
 
 ## What renewal depends on from now on
 1. WireGuard's tunnel is on (step 8 keeps it on).

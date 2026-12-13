@@ -163,7 +163,8 @@ final class AudioFadeTests: XCTestCase {
     }
 
     /// The first built-in tune at this test's volume, with the two fades asked for.
-    private func audioFadeTune(fadeIn: Double, fadeOut: Double) throws -> MusicTrack {
+    // `Sajilo.` because AVFoundation brings AudioToolbox's own `MusicTrack` type into this file.
+    private func audioFadeTune(fadeIn: Double, fadeOut: Double) throws -> Sajilo.MusicTrack {
         let tune = try XCTUnwrap(BuiltInMusic.all.first, "The app has no built-in tune")
         XCTAssertNotNil(BuiltInMusic.url(forID: tune.id), "The tune \(tune.id) is missing from the app bundle")
         return MusicTrack(builtInID: tune.id, title: tune.titleEN, volume: musicVolume,
